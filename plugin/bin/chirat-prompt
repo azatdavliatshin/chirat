@@ -40,7 +40,9 @@
 # `lint` prints `<file> <tab> <reason>` for every <plans_dir>/*.md whose front
 # matter says status pending or running but whose name does not match the
 # pattern (such a file is never picked up); exit 1 if any, else 0. Files
-# without front matter are ignored.
+# without front matter are ignored. A prompt whose `review_model:` equals its
+# `model:` gets a warning on stderr (the reviewer on the author's model); it
+# does not change the exit status.
 #
 # Optional `after: <branch>`: the prompt is eligible only once <branch> is
 # merged into <default_branch> of <workspace>/repos/<repo>. While the branch
@@ -354,11 +356,15 @@ cmd_waiting() {
 }
 
 cmd_lint() {
-  local ws=$1 f status bad=0 pd
+  local ws=$1 f status bad=0 pd rm
   pd=$(chirat_config "$ws" plans_dir docs/plans)
   [ -d "$ws/$pd" ] || die "no $pd in workspace: $ws"
   for f in "$ws/$pd"/*.md; do
     [ -f "$f" ] || continue
+    rm=$(cmd_get "$f" review_model 2>/dev/null) || rm=""
+    if [ -n "$rm" ] && [ "$rm" = "$(cmd_get "$f" model 2>/dev/null || true)" ]; then
+      echo "chirat-prompt: warning: ${f#"$ws"/}: review_model: $rm equals model: — reviewer on the author's model" >&2
+    fi
     parse_stem "$f" && continue
     status=$(cmd_get "$f" status 2>/dev/null) || continue
     case $status in pending | running) ;; *) continue ;; esac

@@ -19,8 +19,27 @@
 #
 # with stdout in <ws>/.chirat/runs/<stem>.<YYYYMMDD-HHMMSS>.json and stderr
 # appended to the matching .err, and marks the prompt `failed` if the run left
-# it `running`. If <ws> is a git repository, the run log is then committed as
-# `docs: run log <stem>` (.chirat/runs/, .chirat/LATEST and .chirat/status.log;
+# it `running`. A run that ends `done` on an existing branch is then reviewed,
+# still inside the lock, unless the review is off (`review: off` in the
+# prompt, else `review=off` in <ws>/.chirat/config; anything else is on):
+#
+#   claude -p "Review <file>" --agent chirat:reviewer --model <review model>
+#          --permission-mode <mode> --permission-prompts none --output-format json
+#
+# from <ws>, stdout in runs/<stem>.<stamp>.review.json, stderr appended to
+# runs/<stem>.<stamp>.review.err. The plugin's read-only reviewer agent keeps
+# its own tool limits; the model comes from the command line: the prompt's
+# `review_model:`, else review_model= in the config, else opus (fable for a
+# prompt whose `model:` is opus). The reviewer writes
+# <status_dir>/YYYY-MM-DD-<stem>.review.md; its last `Verdict:` line becomes
+# `review_verdict: merge-ready | needs-changes` in the prompt's front matter, or
+# `failed` (non-zero exit, no review file written since the review started, no
+# such line; the reason goes to the .review.err). The review never changes
+# `status`, writes no prompt and gates nothing; a retry removes the old
+# verdict first. The workspace stays locked (and counts toward
+# --max-parallel) until the review ends. If <ws> is a git repository, the run
+# log is then committed as `docs: run log <stem>` (.chirat/runs/,
+# .chirat/LATEST and .chirat/status.log, the prompt file and the review file;
 # never the lock; never pushed). One line per run goes to ~/.local/state/chirat/watch.log
 # ($XDG_STATE_HOME honoured) and to stdout:
 #
@@ -58,7 +77,8 @@
 #                 after another in config order
 #   --max-parallel N  at most N runs at the same time (whole number ≥ 1,
 #                 default 1), still at most one per workspace
-#   --dry-run     print the claude command instead of running it, and write
+#   --dry-run     print the claude command instead of running it (and, when
+#                 the prompt's review is on, the review command), and write
 #                 nothing at all: no lock, no runs/, no LATEST, no watch.log
 #                 or *.seen line (the log line is printed only), no
 #                 watcher.pid / watcher.flags, no state dir; a stale lock is
@@ -189,7 +209,7 @@
 # with `recovered` in the exit column is logged. A live lock is never stale:
 # the workspace is in progress and is skipped, whatever the prompt's status
 # says (a live runner with a dead claude is between claude's exit and
-# release_lock). Known limitation: a dead PID (or group id) reused by an
+# release_lock, or reviewing). Known limitation: a dead PID (or group id) reused by an
 # unrelated process makes a lock look alive until that process exits; no
 # timeouts or other heuristics.
 #
@@ -259,7 +279,12 @@
 # anything of the group survives even KILL, or the group cannot be inspected,
 # the prompt and the lock are left as they are and the exit column says
 # `interrupted-alive`; that runner exits 130 with its lock kept, and the next
-# start then waits for that group. `restart --force` stops the watcher the
+# start then waits for that group. A stop during the review is the same for
+# the review's group (claude.pid names it then), but the run has finished:
+# the prompt keeps `done` and gets no `review_verdict:`, the note goes to the
+# .review.err, LATEST and the log get the run's own line (its exit code, no
+# `interrupted`), no second notification is sent, and the lock is released —
+# or, if the group survives, kept with `interrupted-alive` as above. `restart --force` stops the watcher the
 # same way; when it has to KILL a watcher that did not stop by itself, the
 # runners survive that watcher, so `restart` sends TERM to each lock's
 # runner.pid and waits for it (its own stop puts the prompt back to
@@ -311,12 +336,18 @@
 # and ping the planning session instead of that session polling:
 #
 #   done      <stem> done → review <status file>, merge <branch>
+#             with the review on: <stem> done → review started (<review model>), <status file>
+#   review    <stem> review: <verdict> → <review file>, merge <branch>
+#             (title `chirat: review`, sent when the review ends; for `failed`
+#             the text names .chirat/runs/<stem>.<stamp>.review.err instead)
 #   blocked   <stem> needs a decision → question at the top of <status file>
 #   failed    <stem> failed → <status file>, runs/<stem>.<stamp>.err
 #   other     <stem> <status> → <ws>/<status_dir>      (pending after an interrupt)
 #
 # <status file> is the newest <status_dir>/*<stem>*.md modified since the run
-# started, relative to the workspace, or (no status file). macOS only;
+# started, relative to the workspace, or (no status file); a review file
+# (*.review.md, or the older *-review-<stem>.md) never counts as one. <review
+# file> is the newest review file modified since the review started. macOS only;
 # silently skipped elsewhere or with CHIRAT_NOTIFY=0. Sender, in order:
 # terminal-notifier 3.x (brew install terminal-notifier; `-group chirat:<ws>`
 # replaces the previous notification of the workspace); else osascript (shown
@@ -327,7 +358,8 @@
 # --online` probes it. Its stderr is kept: appended to the run's .err under
 # `notify: terminal-notifier said:`, a non-zero exit as `notify: terminal-notifier
 # exit <n>`. Click action, exactly one of:
-#   - CHIRAT_NOTIFY_OPEN=1 and a status file (done / blocked / failed):
+#   - CHIRAT_NOTIFY_OPEN=1 and a status file (done / blocked / failed; the
+#     review file for `review`):
 #     `-execute "open '<status file>'; open '<notify_open>'"` (the second open
 #     only when notify_open is set);
 #   - else notify_open set in <ws>/.chirat/config (a URL or path, e.g.
@@ -343,9 +375,12 @@
 # <ws>/.chirat/config (`key=value` lines, `#` comments, no quotes; paths relative
 # to the workspace root) sets plans_dir (default docs/plans), status_dir
 # (default docs/status), default_branch (default main), default_branch.<repo>
-# (the branch of the clone repos/<repo>, which wins over default_branch) and
-# notify_open (see the notification above; default empty). Unknown keys are
-# ignored. A run log still at docs/status/runs is reported by status and doctor
+# (the branch of the clone repos/<repo>, which wins over default_branch),
+# notify_open (see the notification above; default empty), review (`off`
+# turns the review after `done` off for every prompt without its own
+# `review:`; default on) and review_model (the reviewer's model for prompts
+# without `review_model:`; default opus, fable for opus prompts). Unknown keys
+# are ignored. A run log still at docs/status/runs is reported by status and doctor
 # (`warn:`) and is not migrated.
 #
 # Needs bash, git, claude; jq is optional. macOS first (BSD date and stat),
@@ -824,9 +859,15 @@ interrupted() {
     stop_group "$claude_pid"
     gone=$?
     if [ "$gone" != 0 ]; then
-      status=$("$chirat_prompt" get "$current_file" status 2>/dev/null) || status=""
       if [ "$gone" = 2 ]; then why="cannot inspect process group $claude_pid (ps and pgrep failed), so it may still be running"
       else why="claude's process group $claude_pid could not be stopped"; fi
+      if [ -n "$review_file" ]; then
+        echo "chirat-watch $(now_iso): review interrupted, but $why; prompt left 'done', lock kept" >>"$review_err"
+        secs=$(( $(date +%s) - current_started ))
+        log_line "$current_ws" "${review_file#"$current_ws"/}" "$current_model" interrupted-alive "$secs" >/dev/null
+        exit 130
+      fi
+      status=$("$chirat_prompt" get "$current_file" status 2>/dev/null) || status=""
       echo "chirat-watch $(now_iso): interrupted, but $why; prompt left '$status', lock kept" >>"$current_err"
       secs=$(( $(date +%s) - current_started ))
       log_line "$current_ws" "${current_file#"$current_ws"/}" "$current_model" interrupted-alive "$secs" >/dev/null
@@ -834,6 +875,19 @@ interrupted() {
     fi
     wait "$claude_pid" 2>/dev/null
     claude_pid=""
+  fi
+  # A stop during the review: the run itself has finished, so its prompt is
+  # left as it is (no status, no review_verdict:) and it is recorded as the
+  # run it was — its own LATEST and log line, no `interrupted` — then the
+  # lock goes.
+  if [ -n "$review_file" ]; then
+    echo "chirat-watch $(now_iso): review interrupted${sig:+ ($sig)}; prompt left 'done', no verdict" >>"$review_err"
+    secs=$(( $(date +%s) - current_started ))
+    write_latest "$current_ws" "$review_file" "$(basename "$review_file" .md)" "$review_exit" "$secs"
+    release_lock
+    commit_run_log "$current_ws" "$(basename "$review_file" .md)" "${review_file#"$current_ws"/}"
+    log_line "$current_ws" "${review_file#"$current_ws"/}" "$current_model" "$review_exit" "$secs" >/dev/null
+    exit 130
   fi
   if [ -n "$current_file" ]; then
     status=$("$chirat_prompt" get "$current_file" status 2>/dev/null) || status=""
@@ -912,18 +966,21 @@ wake_watcher() {
 # The run log is complete only once claude has exited, so the skill leaves
 # the run log out of its own commit; .chirat/runs, .chirat/LATEST and
 # .chirat/status.log are committed here, never .chirat/lock, plus the run's
-# own prompt file when this run changed it (status, commit:) — no other
-# prompt, no other edit. Failure (not a git workspace, nothing to commit) is
-# ignored.
-commit_run_log() { # commit_run_log <ws> <stem> [<prompt rel path>]
+# own prompt file when this run changed it (status, commit:, review_verdict:)
+# and the review file of its review, which the read-only reviewer cannot commit
+# itself (the skill commits the status file) — no other prompt, no other edit.
+# Failure (not a git workspace, nothing to commit) is ignored.
+commit_run_log() { # commit_run_log <ws> <stem> [<prompt rel path> [<review file rel path>]]
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || return 0
   local paths=() p
   for p in .chirat/runs .chirat/LATEST .chirat/status.log; do
     [ -e "$1/$p" ] && paths+=("$p")
   done
-  if [ -n "${3:-}" ] && [ -n "$(git -C "$1" status --porcelain -- "$3" 2>/dev/null)" ]; then
-    paths+=("$3")
-  fi
+  for p in "${3:-}" "${4:-}"; do
+    if [ -n "$p" ] && [ -n "$(git -C "$1" status --porcelain -- "$p" 2>/dev/null)" ]; then
+      paths+=("$p")
+    fi
+  done
   [ ${#paths[@]} -gt 0 ] || return 0
   git -C "$1" add -- "${paths[@]}" >/dev/null 2>&1 || return 0
   git -C "$1" commit -q -m "docs: run log $2" -- "${paths[@]}" >/dev/null 2>&1 || true
@@ -950,7 +1007,57 @@ record_commit() {
     [ "$cur" = "$head" ] || "$chirat_prompt" set "$2" commit "$head"
   elif [ -n "$cur" ]; then
     "$chirat_prompt" unset "$2" commit
+    clear_verdict "$2"
   fi
+}
+
+# clear_verdict <file>: remove `review_verdict:` (a retry must not keep the
+# verdict of an earlier run); the file is not rewritten when there is none
+clear_verdict() {
+  [ -z "$("$chirat_prompt" get "$1" review_verdict 2>/dev/null)" ] || "$chirat_prompt" unset "$1" review_verdict
+}
+
+# review_on <ws> <file>: the review step is on — the prompt's `review:` if
+# set, else review= in <ws>/.chirat/config; only `off` turns it off
+review_on() {
+  local v
+  v=$("$chirat_prompt" get "$2" review 2>/dev/null) || v=""
+  [ -n "$v" ] || v=$(chirat_config "$1" review on 2>/dev/null)
+  [ "$v" != off ]
+}
+
+# review_model <ws> <file>: the reviewer's model — the prompt's
+# `review_model:`, else review_model= in <ws>/.chirat/config, else opus, or
+# fable for a prompt whose own `model:` is opus
+review_model() {
+  local m
+  m=$("$chirat_prompt" get "$2" review_model 2>/dev/null) || m=""
+  [ -n "$m" ] || m=$(chirat_config "$1" review_model "" 2>/dev/null)
+  if [ -z "$m" ]; then
+    m=opus
+    [ "$("$chirat_prompt" get "$2" model 2>/dev/null)" != opus ] || m=fable
+  fi
+  printf '%s\n' "$m"
+}
+
+# review_cmd <rel> <model>: the review session's arguments after `claude`
+review_args=()
+review_cmd() {
+  review_args=(-p "Review $1" --agent chirat:reviewer --model "$2"
+    --permission-mode "$mode" --permission-prompts none --output-format json)
+}
+
+# verdict_of <review file>: the last `Verdict:` line as merge-ready,
+# needs-changes or failed (anything else, or none)
+verdict_of() {
+  local v
+  v=$(sed -n 's/^Verdict:[[:space:]]*//p' "$1" 2>/dev/null | tail -n 1 | tr -d '*`' | tr '[:upper:]' '[:lower:]')
+  v=${v%"${v##*[![:space:].]}"}
+  case $v in
+    merge-ready) echo merge-ready ;;
+    'needs changes') echo needs-changes ;;
+    *) echo failed ;;
+  esac
 }
 
 # One line per run for the planning side; created on first write, never
@@ -974,7 +1081,8 @@ file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 
 # status_file_for <ws> <stem> [min mtime]: the newest <status_dir>/*<stem>*.md
 # (modified at or after min mtime), relative to <ws>; nothing when none.
-# prompt-1 does not match prompt-16: a digit may not follow the stem.
+# prompt-1 does not match prompt-16: a digit may not follow the stem. A review
+# file (*.review.md, or the older *-review-<stem>.md) is never a status file.
 status_file_for() {
   local ws=$1 stem=$2 min=${3:-0} f name t best="" best_t=0 sd
   sd=$(chirat_config "$ws" status_dir docs/status)
@@ -982,6 +1090,7 @@ status_file_for() {
     [ -f "$f" ] || continue
     name=${f##*/}
     case ${name#*"$stem"} in [0-9]*) continue ;; esac
+    case $name in *.review.md | *-review-"$stem".md) continue ;; esac
     t=$(file_mtime "$f") || continue
     [ "$t" -ge "$min" ] || continue
     if [ -z "$best" ] || [ "$t" -ge "$best_t" ]; then best=$f best_t=$t; fi
@@ -990,15 +1099,44 @@ status_file_for() {
   return 0
 }
 
-notify() { # notify <ws> <stem> <status> <started epoch> <run>: desktop notification, best effort
+# review_file_for <ws> <stem> [min mtime]: the newest review file of the
+# prompt, <status_dir>/*-<stem>.review.md or the older *-review-<stem>.md
+# (modified at or after min mtime), relative to <ws>; nothing when none
+review_file_for() {
+  local ws=$1 stem=$2 min=${3:-0} f t best="" best_t=0 sd
+  sd=$(chirat_config "$ws" status_dir docs/status)
+  for f in "$ws/$sd"/*-"$stem".review.md "$ws/$sd"/*-review-"$stem".md; do
+    [ -f "$f" ] || continue
+    t=$(file_mtime "$f") || continue
+    [ "$t" -ge "$min" ] || continue
+    if [ -z "$best" ] || [ "$t" -ge "$best_t" ]; then best=$f best_t=$t; fi
+  done
+  [ -n "$best" ] && printf '%s\n' "${best#"$ws"/}"
+  return 0
+}
+
+# notify <ws> <stem> <status> <started epoch> <run> [<extra>]: desktop
+# notification, best effort. <extra> is the review model for a `done` run
+# whose review starts now; with <status> `review` it is the verdict, and
+# <started epoch> is the start of the review (its file is the "status file").
+notify() {
   [ "${CHIRAT_NOTIFY:-1}" != 0 ] || return 0
-  local ws=$1 stem=$2 st=$3 sf branch text title="chirat: $3" pd sd
+  local ws=$1 stem=$2 st=$3 sf branch text title="chirat: $3" pd sd extra=${6:-}
   pd=$(chirat_config "$ws" plans_dir docs/plans)
   sd=$(chirat_config "$ws" status_dir docs/status)
-  sf=$(status_file_for "$ws" "$stem" "${4:-0}")
+  if [ "$st" = review ]; then
+    sf=$(review_file_for "$ws" "$stem" "${4:-0}")
+  else
+    sf=$(status_file_for "$ws" "$stem" "${4:-0}")
+  fi
   branch=$("$chirat_prompt" get "$ws/$pd/$stem.md" branch 2>/dev/null) || branch=""
   case $st in
-    done) text="$stem done → review ${sf:-(no status file)}, merge ${branch:--}" ;;
+    done)
+      if [ -n "$extra" ]; then text="$stem done → review started ($extra), ${sf:-(no status file)}"
+      else text="$stem done → review ${sf:-(no status file)}, merge ${branch:--}"; fi ;;
+    review)
+      if [ "$extra" = failed ]; then text="$stem review: failed → .chirat/runs/${5:-$stem.*}.review.err, merge ${branch:--}"
+      else text="$stem review: $extra → ${sf:-(no review file)}, merge ${branch:--}"; fi ;;
     blocked) text="$stem needs a decision → question at the top of ${sf:-(no status file)}" ;;
     failed) text="$stem failed → ${sf:-(no status file)}, .chirat/runs/${5:-$stem.*}.err" ;;
     *) text="$stem $st → ${ws##*/}/$sd" ;;
@@ -1010,7 +1148,7 @@ notify() { # notify <ws> <stem> <status> <started epoch> <run>: desktop notifica
   command -v terminal-notifier >/dev/null 2>&1 && tn=1
   [ -z "${5:-}" ] || errf="$ws/.chirat/runs/$5.err"
   if [ "${CHIRAT_NOTIFY_OPEN:-0}" = 1 ] && [ -n "$sf" ]; then
-    case $st in done | blocked | failed) open_file="$ws/$sf" ;; esac
+    case $st in done | blocked | failed | review) open_file="$ws/$sf" ;; esac
   fi
   url=$(chirat_config "$ws" notify_open "")
   case $url in
@@ -1063,6 +1201,12 @@ run_one() { # run_one <ws> <prompt file>: take the lock and start the runner; 0 
     stamp=$(now_stamp)
     printf 'cd %q && claude -p %q --model %q --permission-mode %q --permission-prompts none --output-format json >%q 2>>%q\n' \
       "$ws" "/chirat:next $rel" "$model" "$mode" "$runs/$stem.$stamp.json" "$runs/$stem.$stamp.err"
+    if review_on "$ws" "$file"; then
+      review_cmd "$rel" "$(review_model "$ws" "$file")"
+      printf 'then, if it ends done: cd %q && claude' "$ws"
+      printf ' %q' "${review_args[@]}"
+      printf ' >%q 2>>%q\n' "$runs/$stem.$stamp.review.json" "$runs/$stem.$stamp.review.err"
+    fi
     log_line "$ws" "$rel" "$model" dry-run 0
     return 1
   fi
@@ -1112,7 +1256,7 @@ run_one() { # run_one <ws> <prompt file>: take the lock and start the runner; 0 
 # traps are its own (a subshell starts with the defaults); the EXIT trap is the
 # watcher's and is dropped here.
 runner() {
-  local ws=$1 file=$2 rel=$3 stem=$4 model=$5 out=$6 err=$7 started=$8 run=$9 exit_code secs rpid
+  local ws=$1 file=$2 rel=$3 stem=$4 model=$5 out=$6 err=$7 started=$8 run=$9 exit_code secs rpid final rmodel
   trap - EXIT
   trap '' USR1
   lock_dir=$ws/.chirat/lock lock_run=$run
@@ -1142,16 +1286,62 @@ runner() {
   claude_pid=""
 
   fail_if_unfinished "$file" "$err" "claude exited $exit_code"
-  case $("$chirat_prompt" get "$file" status 2>/dev/null) in done | blocked | failed) record_commit "$ws" "$file" ;; esac
-  notify "$ws" "$stem" "$("$chirat_prompt" get "$file" status 2>/dev/null || echo unknown)" "$started" "$run"
+  final=$("$chirat_prompt" get "$file" status 2>/dev/null) || final=unknown
+  case $final in done | blocked | failed) record_commit "$ws" "$file" ;; esac
+  clear_verdict "$file"
+  rmodel=""
+  if [ "$final" = "done" ] && review_on "$ws" "$file" && branch_head "$ws" "$file" >/dev/null; then
+    rmodel=$(review_model "$ws" "$file")
+  fi
+  notify "$ws" "$stem" "$final" "$started" "$run" "$rmodel"
   current_file="" current_err=""
+  [ -z "$rmodel" ] || review_step "$ws" "$file" "$rel" "$stem" "$run" "$rmodel" "$exit_code"
   secs=$(( $(date +%s) - started ))
   write_latest "$ws" "$file" "$stem" "$exit_code" "$secs"
   release_lock
-  commit_run_log "$ws" "$stem" "$rel"
+  commit_run_log "$ws" "$stem" "$rel" "$review_rf"
   log_line "$ws" "$rel" "$model" "$exit_code" "$secs"
   wake_watcher
   exit 0
+}
+
+# review_step <ws> <file> <rel> <stem> <run> <review model> <run's exit>: the
+# reviewer session of a `done` run, inside the run's lock; started like the
+# run (own process group, claude_pid, wait), with current_file already clear
+# so that a stop now never touches the prompt's status (`interrupted`, review
+# branch). Sets `review_verdict:` and sends the second notification.
+review_file="" review_err="" review_exit="" review_rf=""
+review_step() {
+  local ws=$1 file=$2 rel=$3 stem=$4 run=$5 rc t0 verdict why=""
+  local rout=$ws/.chirat/runs/$5.review.json rerr=$ws/.chirat/runs/$5.review.err
+  review_file=$file review_err=$rerr review_exit=$7
+  review_cmd "$rel" "$6"
+  t0=$(date +%s)
+  set -m
+  (
+    cd "$ws" || exit 127
+    exec claude "${review_args[@]}"
+  ) </dev/null >"$rout" 2>>"$rerr" &
+  claude_pid=$!
+  set +m
+  printf '%s\n' "$claude_pid" >"$lock_dir/claude.pid"
+  wait "$claude_pid"
+  rc=$?
+  claude_pid=""
+  review_rf=$(review_file_for "$ws" "$stem" "$t0")
+  if [ "$rc" != 0 ]; then why="claude exited $rc"
+  elif [ -z "$review_rf" ]; then why="no review file written"
+  else
+    verdict=$(verdict_of "$ws/$review_rf")
+    [ "$verdict" != failed ] || why="no 'Verdict: merge-ready' or 'Verdict: needs changes' line in $review_rf"
+  fi
+  if [ -n "$why" ]; then
+    verdict=failed
+    echo "chirat-watch $(now_iso): review failed: $why" >>"$rerr"
+  fi
+  "$chirat_prompt" set "$file" review_verdict "$verdict"
+  notify "$ws" "$stem" review "$t0" "$run" "$verdict"
+  review_file="" review_err=""
 }
 
 # reap_runners: forget the runners that have exited (waited for, so no zombie
@@ -1628,7 +1818,7 @@ unmerged() {
 # The last four lists are newline-separated prompt files; prints the
 # `next:` line(s) of status.
 next_line() {
-  local ws=$1 lw=$2 p stem sf br rel t mt out="" rl
+  local ws=$1 lw=$2 p stem sf br rel t mt out="" rl rv rf
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     unmerged "$ws" "$p" || continue
@@ -1648,7 +1838,13 @@ next_line() {
       br=$("$chirat_prompt" get "$p" branch)
       sf=$(status_file_for "$ws" "$stem")
       rl=$(printf '%s\n' "$lw" | awk -F'\t' -v b="after=$br" '$2 == b { n = split($1, a, "/"); s = a[n]; sub(/\.md$/, "", s); printf "%s%s", (c++ ? ", " : ""), s }')
-      echo "  next: review $stem ($br, ${sf:-(no status file)}), then merge; releases ${rl:-nothing}"
+      rv=$("$chirat_prompt" get "$p" review_verdict 2>/dev/null) || rv=""
+      if [ -n "$rv" ]; then
+        rf=$(review_file_for "$ws" "$stem")
+        echo "  next: review $stem ($br, ${sf:-(no status file)}; review: $rv, ${rf:-(no review file)}), then merge; releases ${rl:-nothing}"
+      else
+        echo "  next: review $stem ($br, ${sf:-(no status file)}), then merge; releases ${rl:-nothing}"
+      fi
     done < <(printf '%s' "$out" | sort -n)
     return 0
   fi
@@ -2366,6 +2562,13 @@ doctor_workspace() {
     *'<'* | *'>'*) warn "notify_open: placeholder left in $ws/.chirat/config: $no" ;;
     *) ok "notify_open: $no" ;;
   esac
+
+  if [ "$(chirat_config "$ws" review on 2>/dev/null)" = off ]; then
+    ok "review: off"
+  else
+    no=$(chirat_config "$ws" review_model "" 2>/dev/null)
+    ok "review: on (model: ${no:-opus; fable for opus prompts})"
+  fi
 }
 
 cmd_doctor() {

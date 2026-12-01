@@ -1,7 +1,6 @@
 ---
 name: reviewer
 description: Read-only code reviewer. Reviews a branch against the prompt file it was built from and writes a findings table with a merge-ready / needs-changes verdict to the status directory (docs/status/ by default). Use after a /chirat:next run, before the human merges.
-model: opus
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit
 ---
@@ -50,7 +49,7 @@ base is `<default_branch>` unless the prompt body names another.
 
 ## Output
 
-Write `<status_dir>/YYYY-MM-DD-review-<topic>.md` (today's date, `<topic>` =
+Write `<status_dir>/YYYY-MM-DD-<topic>.review.md` (today's date, `<topic>` =
 prompt file name without `.md`):
 
 ```
