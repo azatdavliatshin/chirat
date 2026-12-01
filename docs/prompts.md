@@ -22,6 +22,8 @@ is asked to carry out.
 | Key | Values | Meaning |
 |---|---|---|
 | `model` | `sonnet` \| `opus` \| `fable` | model the watcher passes to `claude` (`sonnet` if absent) |
+| `review_model` | a model name | optional; the model of the [automatic review](workflow.md#models-and-reviews) after `done`, chosen by the planning side per prompt the way it chooses `model:` — normally a different model, a stronger one for risky changes — with a one-line reason in the body (`Review: fable — …`). Without it: `review_model=` in the [config](configuration.md#workspace-config), else `opus` (`fable` when `model:` is `opus`). `chirat-prompt lint` warns when it equals `model:` |
+| `review` | `off` | optional; no automatic review for this prompt (for example release bookkeeping), with the reason in the body. Any other value means on and wins over `review=off` in the config |
 | `status` | `pending` \| `running` \| `blocked` \| `done` \| `failed` | queue state; only `pending` is picked up |
 | `repo` | folder under `repos/` | required |
 | `branch` | branch name | required |
@@ -29,6 +31,10 @@ is asked to carry out.
 | `after` | branch name | optional; wait until that branch is merged into the [default branch](configuration.md#workspace-config) of `repos/<repo>` (see below). A dependent prompt is enqueued `pending` with `after:`, never parked as `blocked`; `/chirat:next <file>` with an unmet `after:` ends `blocked`, so an explicit path cannot bypass it |
 | `after_mode` | `merged` (default) \| `done` | optional; `done` means "satisfied as soon as the prompt that built `after`'s branch is `done`" — for squash merges and prompts from before `commit:` existed; `chirat-prompt check` / `waiting` and the watcher warn that this proves no merge. Any other value: unmet |
 | `commit` | full sha | written when a run ends `done`, `blocked` or `failed`: the head of `branch` in `repos/<repo>` (`/chirat:next` records it before the final status; the watcher fills or corrects it, and removes it when the branch is gone). `after:` reads it once the branch is deleted |
+| `review_verdict` | `merge-ready` \| `needs-changes` \| `failed` | written by the watcher when the review of a `done` run ends: the `Verdict:` line of the review file `<status_dir>/YYYY-MM-DD-<topic>.review.md`, or `failed` when the review produced none (see [troubleshooting](troubleshooting.md)). Removed when the prompt runs again. You do not write it |
+
+The review never changes `status`: a `done` prompt stays `done` whatever the
+verdict, and `after:` still waits for the merge, not for the review.
 
 ## Statuses
 

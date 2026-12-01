@@ -48,6 +48,32 @@ survives, or the group cannot be inspected, that prompt and lock stay as they
 are and the log says `interrupted-alive`; the next start waits for that
 group. Run `chirat-watch status` to see the state.
 
+## From 0.3.x
+
+0.4.0 reviews every `done` run automatically, existing workspaces included:
+right after the run, still inside its lock, the watcher starts the plugin's
+read-only `reviewer` agent on another model, writes `review_verdict:` into the
+prompt and sends a second notification
+([workflow](workflow.md#models-and-reviews)). Update the plugin
+(`claude plugin update chirat@chirat`) and restart the watcher
+(`chirat-watch restart`), so the agent and the runner match.
+
+- **Cost.** Each `done` run is followed by a second session (by default
+  `opus`, or `fable` for an `opus` prompt) on the same subscription. Turn it
+  off per workspace with `review=off` in `.chirat/config`, per prompt with
+  `review: off`; pick the model with `review_model:` / `review_model=`
+  ([configuration](configuration.md#workspace-config)).
+- **The workspace is busy until the review ends.** The lock is held through
+  the review, so the next prompt of that workspace waits for it, and the run
+  counts toward `--max-parallel` meanwhile.
+- **Review files have a new name:** `<status_dir>/YYYY-MM-DD-<topic>.review.md`
+  (was `YYYY-MM-DD-review-<topic>.md`). Older files are kept; neither shape is
+  ever taken for a status file any more.
+- **The agent no longer pins `opus`.** Asked by hand, the `reviewer` agent
+  runs on the session's model.
+
+With `review=off` the watcher writes exactly what 0.3.3 wrote.
+
 ## From 0.2.x
 
 In 0.3.0 each workspace has its own queue. Restart the watcher after updating

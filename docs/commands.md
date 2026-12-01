@@ -9,7 +9,9 @@ Terminal commands (`chirat-watch`, `chirat-prompt`, `chirat-init`) run in
 your shell. The plugin's skills run inside Claude Code: `/chirat:next` (run
 one prompt file), `/chirat:handover` (a status note for an interactive
 session), `/chirat:poll` (the planning-side check-in rule), plus a read-only
-`reviewer` agent pinned to `opus` and the [commit guard](safety.md).
+`reviewer` agent — run by the watcher after every `done` run, on the model the
+prompt names ([workflow](workflow.md#models-and-reviews)) — and the
+[commit guard](safety.md).
 
 ## `chirat-init`
 
@@ -51,13 +53,13 @@ What the permission mode means for you: [safety](safety.md#permissions).
 | Flag / subcommand | Effect |
 |---|---|
 | `--once` | one pass over all workspaces, wait for every run it started, then exit 0 (also when nothing ran); a workspace the cap holds back waits for a free slot inside the pass, so under the default cap the hits run one after another in config order |
-| `--dry-run` | print the `claude` command instead of running it; writes nothing, including stale-lock recovery (reported as `would set … pending` / `would remove lock …`, lock left in place) and the log line (printed only) |
+| `--dry-run` | print the `claude` command instead of running it — and, on the next line, the review command with its resolved model when the prompt's review is on; writes nothing, including stale-lock recovery (reported as `would set … pending` / `would remove lock …`, lock left in place) and the log line (printed only) |
 | `--interval N` | seconds between passes (default 60); a finished run starts the next pass at once |
 | `--max-parallel N` | at most N runs at the same time, still at most one per workspace (whole number ≥ 1, default 1); kept by `restart`. Parallel runs share the subscription's rate limits, which is why the default is 1 |
 | `--permission-mode M` | `claude` permission mode, passed through (default `auto`) |
 | `--tmux` | the older spelling of `start`: start the watcher in a detached tmux session `chirat`; refuses if it exists. Also takes `--once` and `--dry-run`, and does not wait for the watcher's pid |
 | `--version` | print the version |
-| `status [ws…]` | read-only: watcher, tmux session, log, and per workspace the queue, lock, last run and a `next:` line; exit 1 when something is `STALE` (a `running` prompt without a lock, as an interactive `/chirat:next` leaves, is only `warn:`). Reads `watcher.pid` and `watcher.flags`, which a running watcher keeps next to `watch.log` |
+| `status [ws…]` | read-only: watcher, tmux session, log, and per workspace the queue, lock, last run and a `next:` line (for a reviewed `done` prompt: `next: review <stem> (<branch>, <status file>; review: <verdict>, <review file>), then merge; releases …`); exit 1 when something is `STALE` (a `running` prompt without a lock, as an interactive `/chirat:next` leaves, is only `warn:`). Reads `watcher.pid` and `watcher.flags`, which a running watcher keeps next to `watch.log` |
 | `recover [--dry-run] [ws…]` | stale-lock recovery on demand; refuses a workspace whose lock is live |
 | `logs [-n N] [-f] [ws…]` | the last N (default 20) lines of `watch.log`; `-f` follows |
 | `tail [-f] [ws]` | the run in progress: assistant text and tool calls, one line each, from Claude Code's transcripts under `~/.claude/projects/`; no tool output; times in UTC. With several runs live and no `ws`, it refuses and lists one `chirat-watch tail <name>` per line |
@@ -86,6 +88,7 @@ part.
 | `default_branch` | `ok` / `warn` | the branch resolved for each clone exists there locally (linked worktrees are skipped); `warn` gives the line to set, with the clone's current branch as the likely value: `default_branch.<repo>`, or `default_branch` in a workspace with one clone. `ok` lists the clones whose branch differs: `main (backend: master)` |
 | `default_branch.<repo>` | `warn` | a key for which there is no clone `repos/<repo>` (a typo, say) |
 | `notify_open` | `ok` / `warn` | set, with no placeholder left |
+| `review` | `ok` | the effective review setting from `.chirat/config`: `review: on (model: opus; fable for opus prompts)`, `review: on (model: <review_model>)` or `review: off`; a prompt's own `review:` / `review_model:` still wins |
 
 `includeIf` can be `ok` while `identity` is `FAIL`: git itself does not follow a
 symlink in the pattern, so use the physical path. `doctor` does not contact
@@ -176,5 +179,5 @@ install` and while the plugin is enabled.
 | `next <ws>` | print the next pending prompt; exit 1 if none |
 | `waiting <ws>` | list pending prompts held back by `after:`, and why |
 | `check <ws> <file>` | exit 0 if the file's `after:` is satisfied (the reason on stdout when not; the `after_mode: done` warning on stderr when it is) |
-| `lint <ws>` | list `pending`/`running` files whose name does not match the pattern, as `<file>\t<reason>`; exit 1 if any; renaming the file is enough |
+| `lint <ws>` | list `pending`/`running` files whose name does not match the pattern, as `<file>\t<reason>`; exit 1 if any; renaming the file is enough. A prompt whose `review_model:` equals its `model:` gets a warning on stderr ("reviewer on the author's model"); the exit code does not change |
 | `default-branch <ws> <repo>` | print the default branch of `repos/<repo>` ([configuration](configuration.md#workspace-config)); does not check that the branch or the clone exists |

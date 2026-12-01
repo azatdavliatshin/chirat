@@ -59,6 +59,8 @@ failed runs.
   ```
   ---
   model: sonnet | opus | fable
+  review_model: <optional: the reviewer's model after done; another model than model:>
+  review: <optional: off — no automatic review for this prompt>
   status: draft | pending | running | blocked | done | failed
   repo: <folder under repos/>
   branch: <branch name>
@@ -66,9 +68,14 @@ failed runs.
   after: <optional branch; wait until it is merged into main>
   after_mode: <optional: merged (default) | done — done releases the prompt as soon as the prompt that built `after` is done; for squash merges, proves no merge>
   commit: <written when a run ends: the head of branch in repos/<repo>; after: of later prompts checks it once the branch is deleted>
+  review_verdict: <written by the watcher after the review: merge-ready | needs-changes | failed>
   ---
   ```
   A `done` prompt is a branch waiting for the human's review and merge; nothing lands on `main` by itself, and the next `after:` prompt waits for that merge.
+  After `done` the watcher runs the read-only `reviewer` agent on the
+  branch (on `review_model:`), writes `docs/status/YYYY-MM-DD-<topic>.review.md`
+  and `review_verdict:`, and only then frees the workspace; the verdict never
+  changes `status`.
   `blocked` = a human decision is needed; the question is at the top of the
   status file. Set it back to `pending` to re-queue. A prompt that depends
   on another prompt's branch declares `after:` and stays `pending`; it is
@@ -86,8 +93,9 @@ failed runs.
   (1) what happens now — the watcher picks it up within its interval, where
   the prompt runs and roughly how long (sonnet ≈ 10 min, opus ≈ 20–25);
   (2) what can be run meanwhile — `chirat-watch status`, `chirat-watch tail -f`,
-  `chirat-watch logs`; (3) what happens at the end — the notification, say
-  "check" here, then review → merge → the `## Landing` steps → the next
+  `chirat-watch logs`; (3) what happens at the end — the notification, then
+  a second one with the automatic review's verdict, say "check" here, then
+  review → merge → the `## Landing` steps → the next
   `after:` prompt starts by itself. Same block every time, so there is
   nothing to ask.
 - **Model choice** (the `model:` line) is made in the planning discussion, not
@@ -96,6 +104,11 @@ failed runs.
   prompt body (`Model: fable, effort high — found the bug, has the repros`).
   Defaults when there is no reason to deviate: opus or fable, high effort, for
   code; sonnet / medium for docs-only work.
+  The planning chat also writes `review_model:` — a model other than the
+  executor's, a stronger one for risky changes — with its reason on the next
+  line of the body (`Review: fable — touches the signal path`), or
+  `review: off` with a reason for prompts not worth a review (release
+  bookkeeping, throwaway smoke prompts).
   - Model diversity pays off at review: prefer a reviewer on a different
     model from the author's. Planner and executor may share a model; when
     triaging a review, the planner should be wary of dismissing findings

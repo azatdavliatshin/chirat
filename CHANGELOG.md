@@ -5,6 +5,36 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+### Added
+
+- Automatic review after `done`: once a run ends `done` on an existing
+  branch, the watcher runs the plugin's read-only `reviewer` agent on it in a
+  second headless session (`claude -p … --agent chirat:reviewer --model …`,
+  same permission mode), inside the run's lock, and sends a second
+  notification with the verdict. The review never changes `status`, writes no
+  prompt and gates nothing. Its output goes to
+  `.chirat/runs/<stem>.<stamp>.review.json` / `.review.err`.
+- Prompt keys `review:` (`off` skips the review), `review_model:` (the
+  reviewer's model, chosen per prompt) and `review_verdict:` (written by the
+  watcher: `merge-ready`, `needs-changes` or `failed`).
+- Config keys `review` (`off` for the workspace) and `review_model`; without
+  either the reviewer runs on `opus`, or `fable` for an `opus` prompt.
+- `chirat-watch status` names the verdict and the review file on the `next:
+  review …` line; `doctor <ws>` prints the effective review setting;
+  `--dry-run` prints the review command.
+- `chirat-prompt lint` warns when a prompt's `review_model:` equals its
+  `model:`.
+
+### Changed
+
+- The `reviewer` agent writes `<status_dir>/YYYY-MM-DD-<topic>.review.md`
+  (was `YYYY-MM-DD-review-<topic>.md`) and no longer pins `opus`.
+- The workspace lock is held through the review: the workspace gets no new
+  prompt and its run counts toward `--max-parallel` until the review ends.
+- A status file is never a review file: `status` and the notification no
+  longer name a newer review file of either shape as the status file.
+- The run log commit also holds the review file.
+
 ## [0.3.3] — 2026-11-27
 
 ### Added

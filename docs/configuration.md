@@ -37,8 +37,16 @@ are ignored and a line without `=` is a warning.
 | `default_branch` | `main` | what a run branches from, and what `after:` and the review/merge hints compare against; `chirat-init --branch` sets it |
 | `default_branch.<repo>` | `default_branch` | the same for the clone `repos/<repo>`; `chirat-init --repo` sets it for a clone that is not on `main` |
 | `notify_open` | empty | URL or path opened when the notification is clicked (needs `terminal-notifier` 3.x): `claude://claude.ai/project/<uuid>` opens a Project, `claude://claude.ai/chat/<uuid>` a conversation (see [support.claude.com/en/articles/14729294](https://support.claude.com/en/articles/14729294)); a value containing `'` is refused; `chirat-init --project` sets the Project form |
+| `review` | on | `off` turns the [automatic review](workflow.md#models-and-reviews) after `done` off for every prompt that has no `review:` key of its own; any other value means on |
+| `review_model` | empty | the reviewer's model for prompts without `review_model:`; empty means `opus`, or `fable` for a prompt whose `model:` is `opus` |
 
 The config is read per run; no restart is needed.
+
+Whether a `done` run is reviewed: the prompt's `review:`, else `review=`
+here, else on; only `off` turns it off. The reviewer's model: the prompt's
+`review_model:` (the normal case, chosen per prompt by the planning side),
+else `review_model=` here, else `opus`, or `fable` when the prompt's own
+`model:` is `opus`. The name is passed through as `model:` is.
 
 A repository's default branch is `default_branch.<repo>`, else
 `default_branch`, else `main`. `<repo>` is the folder name under `repos/`, the
@@ -94,11 +102,12 @@ repository's build and test commands to `permissions.allow`; under the
 | Path | In the workspace repo | Content |
 |---|---|---|
 | `.chirat/config` | committed | the keys above |
-| `.chirat/runs/` | committed | `.json` result and `.err` per run |
+| `.chirat/runs/` | committed | `.json` result and `.err` per run; `.review.json` and `.review.err` per review |
 | `.chirat/LATEST` | committed | one line per finished run |
-| `<plans_dir>/<topic>.prompt-N.md` | committed | the prompt; its `status` flip and `commit:` are part of the run log commit |
+| `<plans_dir>/<topic>.prompt-N.md` | committed | the prompt; its `status` flip, `commit:` and `review_verdict:` are part of the run log commit |
+| `<status_dir>/YYYY-MM-DD-<topic>.review.md` | committed | the review of a `done` run, committed with the run log |
 | `.chirat/status.log` | committed | every `status` change made by `chirat-prompt set` |
-| `.chirat/lock/` | ignored | the lock of the run in progress: `watcher.pid`, `runner.pid` (the run's own process), `claude.pid`, `prompt`, `run`, `started` |
+| `.chirat/lock/` | ignored | the lock of the run in progress, held through its review: `watcher.pid`, `runner.pid` (the run's own process), `claude.pid` (the review's session while it runs), `prompt`, `run`, `started` |
 | `.chirat/review/` | ignored | diffs the planning chat renders for review |
 | `repos/`, `.claude/`, `.DS_Store` | ignored | clones, local settings |
 
@@ -111,8 +120,10 @@ are in the header of `bin/chirat-watch`) and the watcher's own bookkeeping:
 logged, so a restart does not repeat them).
 
 **`.chirat/runs/`.** `<topic>.prompt-N.<YYYYMMDD-HHMMSS>.json` holds the
-result and metadata (not a transcript); the matching `.err` holds stderr. The
-watcher commits both as `docs: run log <stem>`.
+result and metadata (not a transcript); the matching `.err` holds stderr.
+A reviewed run adds `.review.json` and `.review.err` with the same stamp (the
+reason of a `failed` review is the last line of the `.review.err`). The
+watcher commits them as `docs: run log <stem>`.
 
 **`.chirat/LATEST`.** Each finished run appends a tab-separated line — time,
 stem, final status, branch, short commit of that branch in `repos/<repo>`,
@@ -139,7 +150,12 @@ path matches:
 
 When a run ends, the watcher posts a desktop notification titled
 `chirat: done`, `chirat: blocked` or `chirat: failed` that says what to do
-next, so no chat has to poll. macOS only; `CHIRAT_NOTIFY=0` turns it off. On
+next, so no chat has to poll. A `done` run whose review is on gets two: the
+first when the run ends (`<stem> done → review started (<model>), <status
+file>`), the second, titled `chirat: review`, when the review ends
+(`<stem> review: <verdict> → <review file>, merge <branch>`; a `failed`
+review names its `.review.err` instead). With `terminal-notifier` the second
+replaces the first. A stop during the review sends no second one. macOS only; `CHIRAT_NOTIFY=0` turns it off. On
 Linux nothing is sent; use `.chirat/LATEST`, `chirat-watch status`, or
 `/chirat:poll` in the chat.
 
@@ -150,7 +166,8 @@ notification is dropped; `chirat-watch doctor --online` checks):
 `open "$(brew --prefix)/Cellar/terminal-notifier/VERSION/terminal-notifier.app"`.
 
 A click does one of three things: with `CHIRAT_NOTIFY_OPEN=1` it opens the
-status file (and `notify_open`, if set); else it opens what `notify_open`
+status file — the review file for `chirat: review` — (and `notify_open`, if
+set); else it opens what `notify_open`
 names; else it activates Claude Desktop (`CHIRAT_NOTIFY_ACTIVATE` overrides
 the bundle id; empty means no click action). Anything `terminal-notifier`
 prints or a non-zero exit goes to the run's `.err`. The `osascript` fallback

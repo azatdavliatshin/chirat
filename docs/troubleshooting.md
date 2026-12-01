@@ -45,6 +45,21 @@ first, then `chirat-watch recover`; the rules are in the header of
 `bin/chirat-watch`. A `running` prompt without a lock, as an interactive
 `/chirat:next` leaves, is only `warn:`.
 
+**`review_verdict: failed`.** The automatic review after `done` produced no
+verdict: the reviewer session exited non-zero, wrote no review file, or wrote
+one without a `Verdict: merge-ready` / `Verdict: needs changes` line. The
+reason is the last line of `.chirat/runs/<stem>.<stamp>.review.err` (the
+session's own stderr is above it, its result in the `.review.json`). The run's
+`done` stands; review the branch yourself, or ask the `reviewer` agent in a
+session of your own. A prompt that is `done` with no `review_verdict:` at all
+had its review off, ran on a branch that does not exist, or was stopped during
+the review.
+
+**A workspace takes no new prompt right after a `done` run.** Its review is
+running and holds the lock; `chirat-watch status` shows `lock: claude <pid>
+alive` on the finished prompt. It ends with the second notification. A
+review that hangs keeps the lock until `chirat-watch stop --force`.
+
 **A repository is still on the prompt's branch after a run.** A failed or
 dirty run does not switch back to the default branch. Look at
 `git -C repos/<repo> status`, then check out the default branch yourself once

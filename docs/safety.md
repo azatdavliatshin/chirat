@@ -28,6 +28,31 @@ what they do not see. Back to the [README](../README.md); related:
 - The watcher needs no server of its own, but Claude Code still talks to its
   service with your login.
 
+## The automatic review
+
+After a run ends `done`, the watcher starts a second headless session: the
+plugin's `reviewer` agent (`claude -p … --agent chirat:reviewer --model …`),
+from the workspace root, with the same permission mode, `--permission-prompts
+none`, the same `claude` login and git credentials, and the plugin's hook.
+The agent's own limits stay in force in that session: tools `Read`, `Grep`,
+`Glob`, `Bash`, `Write` only (`Edit` and `NotebookEdit` disallowed); its
+instructions allow Bash for `git -C <tree> diff / log / status` only and one
+written file, the review in the status directory. Those Bash limits are
+instructions to the model, not a sandbox; the permission mode and the hook
+apply as in any run. It never changes a prompt's `status`, never writes or
+queues a prompt and gates nothing; the merge is still yours.
+
+Cost: every `done` run whose review is on is followed by a second session,
+on another model (by default `opus`, or `fable` for an `opus` prompt), on the
+same subscription and its rate limits. The workspace stays locked until the
+review ends, so it gets no new prompt meanwhile and its run counts toward
+`--max-parallel`. Turn it off per prompt with `review: off`, per workspace
+with `review=off` in `.chirat/config` ([configuration](configuration.md#workspace-config)).
+
+**Known limitations.** The review has no time limit: a review that hangs
+holds the workspace's lock until you stop it (`chirat-watch stop --force`).
+A stop during the review leaves the prompt `done` with no `review_verdict:`.
+
 ## Permissions
 
 The default is `auto`, because `acceptEdits` prefix rules cannot match

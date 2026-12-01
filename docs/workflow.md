@@ -66,9 +66,12 @@ that is all chirat does.
    branch in `repos/<repo>`, committing at the prompt's checkpoints.
 3. A status file appears in `docs/status/`; you hear back through a
    notification, `chirat-watch status`, or by saying "check" in the chat
-   ([configuration](configuration.md#notifications)).
-4. You read the status file and the diff, bring them to the planning chat for
-   another review, and iterate with a follow-up prompt on the same branch.
+   ([configuration](configuration.md#notifications)). For a `done` run the
+   watcher then has the branch reviewed on another model; the review file
+   (`docs/status/<date>-<topic>.review.md`) and its verdict arrive with a
+   second notification.
+4. You read the review, the status file and the diff, bring them to the
+   planning chat, and iterate with a follow-up prompt on the same branch.
 5. When you are comfortable, merge and push yourself. A `done` prompt is a
    branch waiting for your review and merge; nothing lands on the default
    branch by itself, and the next prompt that declares `after:` waits for that
@@ -84,7 +87,8 @@ that is all chirat does.
 | Discuss, decide, write the prompt | you and the planning session |
 | Hand the prompt to Claude Code, keep the run log, record completion state | the watcher |
 | Implement on a branch, commit at checkpoints, write the status file | Claude Code, via `/chirat:next` |
-| Inspect the result, review, iterate | you |
+| Review the finished branch, read-only, on another model, and report a verdict | the watcher, via the `reviewer` agent |
+| Inspect the result and the review, iterate | you |
 | Merge, push, release | you |
 
 Some details differ from a purely manual setup:
@@ -94,8 +98,9 @@ Some details differ from a purely manual setup:
 - `/chirat:next` commits on the execution branch at the prompt's checkpoints
   without asking each time. Approving every commit by hand is an optional
   practice, not something chirat does for you.
-- The watcher does the prompt handoff and writes completion state and run
-  logs. Review stays explicit.
+- The watcher does the prompt handoff, writes completion state and run
+  logs, and starts a read-only review of every `done` branch. The review
+  reports; what to do about it stays yours.
 - Team sharing is not a feature: no shared queues, distributed execution,
   team ownership or automatic CI gates.
 
@@ -110,9 +115,16 @@ preference and not a requirement.
 Three different things carry a model or effort:
 
 - the prompt's `model:` key selects the model that executes it;
-- the read-only `reviewer` agent has its own configured model (`opus`);
+- the prompt's `review_model:` selects the model of the automatic review:
+  after a run ends `done`, the watcher runs the read-only `reviewer` agent on
+  the branch, on that model — chosen per prompt by the planning side, as
+  `model:` is, normally a different one; without the key, `review_model=` in
+  `.chirat/config`, else `opus` (`fable` for an `opus` prompt). Its verdict
+  goes to `review_verdict:` and the review file; `review: off` skips it
+  ([prompts](prompts.md#front-matter));
 - an effort level written in the prompt body is a request in prose; the
   watcher does not forward it as a flag.
 
-There is no automatic model rotation, effort forwarding, autonomous review or
-quality gate.
+The review never changes a prompt's `status` and gates nothing: there is no
+automatic fix after a `needs-changes` verdict, no quality gate, no effort
+forwarding and no automatic model rotation.

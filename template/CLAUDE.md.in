@@ -56,6 +56,10 @@ user.* inside a repo.
 ## Planning-side settings
 - `prompt_review: on` — new prompts are written as `status: draft` and set
   `pending` only after the human's "go" (see docs/WORKFLOW.md §4).
+- After a run ends `done`, the watcher has its branch reviewed by the
+  read-only `reviewer` agent on the prompt's `review_model:` and writes
+  `review_verdict:` and `docs/status/YYYY-MM-DD-<topic>.review.md`; read the
+  review first on "check" (`review: off` in a prompt skips it).
 
 ## Landing
 
