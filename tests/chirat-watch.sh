@@ -96,11 +96,47 @@ until_true() { # until_true <tenths of a second> <command…>: poll until it suc
 # (the parallel tests give each run its own length that way). FAKE_LOCKS names
 # a file that gets `lock` or `nolock` twice per run: whether $PWD/.chirat/lock
 # exists when claude starts and when it is about to exit.
+#
+# The review call (`--agent chirat:reviewer`, `-p "Review <file>"`) is told
+# apart by --agent: its argv goes to $FAKE_ARGV.review instead, one line
+# `<file> <tab> <model>` is appended to $FAKE_REVIEWS, and it writes
+# <status_dir>/<today>-<stem>.review.md with the verdict of the prompt body's
+# `fake-review:` line — `merge-ready` (also without the line), `needs
+# changes`, `none` (no file), `exit N` (no file, exit N), `sleep N` (then
+# merge-ready), `junk` (a file without a Verdict: line).
 
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 set -u
+case " $* " in
+  *" --agent "*)
+    { printf '%s\n' "$@"; echo "PWD=$PWD"; } >"$FAKE_ARGV.review"
+    rf="" rm=""
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -p) rf=${2#Review }; shift 2 ;;
+        --model) rm=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf '%s\t%s\n' "$rf" "$rm" >>"$FAKE_REVIEWS"
+    echo '{"result":"review"}'
+    echo "fake review stderr" >&2
+    sd=$(sed -n 's/^status_dir=//p' .chirat/config 2>/dev/null | tail -n 1)
+    stem=${rf##*/}
+    out=${sd:-docs/status}/$(date +%Y-%m-%d)-${stem%.md}.review.md
+    fr=$(sed -n 's/^fake-review: //p' "$rf" 2>/dev/null | tail -n 1)
+    case $fr in
+      none) exit 0 ;;
+      exit\ *) exit "${fr#exit }" ;;
+      sleep\ *) sleep "${fr#sleep }"; fr=merge-ready ;;
+      junk) printf '# Review\n\nno verdict here\n' >"$out"; exit 0 ;;
+      '') fr=merge-ready ;;
+    esac
+    printf '# Review %s\n\n| id | severity | file:line | what | why |\n|---|---|---|---|---|\n\nVerdict: %s\n' "${stem%.md}" "$fr" >"$out"
+    exit 0 ;;
+esac
 { printf '%s\n' "$@"; echo "PWD=$PWD"; } >"$FAKE_ARGV"
 lockcheck() {
   [ -n "${FAKE_LOCKS:-}" ] || return 0
@@ -156,7 +192,7 @@ IFS=: read -ra _pd <<<"$PATH"
 for _d in "${_pd[@]}"; do
   [ -x "$_d/terminal-notifier" ] || clean_path="${clean_path:+$clean_path:}$_d"
 done
-export PATH=$tmp/bin:$clean_path RP=$rp FAKE_ARGV=$tmp/argv FAKE_OSA=$tmp/osa
+export PATH=$tmp/bin:$clean_path RP=$rp FAKE_ARGV=$tmp/argv FAKE_OSA=$tmp/osa FAKE_REVIEWS=$tmp/reviews
 
 # --- workspace + config ---------------------------------------------------
 
@@ -211,9 +247,9 @@ eq "dry-run: mode column shows auto" auto "$(printf '%s\n' "$out" | grep "	dry-r
 mode_of() { # mode_of <env value or -> <flag args...>; prints the mode in the dry-run command
   local env=$1; shift
   if [ "$env" = - ]; then
-    "$watch" --once --dry-run "$@" 2>/dev/null | grep -o -e '--permission-mode [^ ]*'
+    "$watch" --once --dry-run "$@" 2>/dev/null | grep -o -e '--permission-mode [^ ]*' | head -n 1
   else
-    CHIRAT_PERMISSION_MODE=$env "$watch" --once --dry-run "$@" 2>/dev/null | grep -o -e '--permission-mode [^ ]*'
+    CHIRAT_PERMISSION_MODE=$env "$watch" --once --dry-run "$@" 2>/dev/null | grep -o -e '--permission-mode [^ ]*' | head -n 1
   fi
 }
 eq "mode: default is auto" "--permission-mode auto" "$(mode_of -)"
@@ -693,7 +729,8 @@ prompt demo.prompt-7.md sonnet pending
 FAKE_COMMIT=1 "$watch" --once >/dev/null 2>&1
 head7=$(git -C "$wr" rev-parse feat/x)
 eq "commit: recorded after a done run (full sha of the branch head)" "$head7" "$("$rp" get "$ws/docs/plans/demo.prompt-7.md" commit)"
-eq "commit: the prompt is part of the run log commit, no other prompt" "docs/plans/demo.prompt-7.md" "$(git -C "$ws" show --name-only --format= HEAD | grep '^docs/')"
+eq "commit: the prompt and its review file are part of the run log commit, no other prompt" "docs/plans/demo.prompt-7.md
+docs/status/$(date +%Y-%m-%d)-demo.prompt-7.review.md" "$(git -C "$ws" show --name-only --format= HEAD | grep '^docs/' | sort)"
 eq "commit: nothing pending on the prompt" "" "$(git -C "$ws" status --porcelain -- docs/plans/demo.prompt-7.md)"
 eq "LATEST: still the short hash" "$(git -C "$wr" rev-parse --short feat/x)" "$(tail -n 1 "$ws/.chirat/LATEST" | cut -f5)"
 prompt demo.prompt-8.md sonnet pending
@@ -720,7 +757,7 @@ prompt demo.prompt-10.md sonnet pending
 out=$("$watch" --once 2>/dev/null)
 eq "after_mode: done — the prompt ran" "done" "$("$rp" get "$ws/docs/plans/demo.prompt-10.md" status)"
 case $out in *"after_mode: done — feat/x counts as satisfied because docs/plans/demo.prompt-8.md is done; this does not prove a merge into main"*) ok "after_mode: done — watcher prints the warning" ;; *) ko "after_mode: done — watcher prints the warning" "$out" ;; esac
-has "after_mode: done — warning kept in the run's .err" "$(find "$ws/.chirat/runs" -name 'demo.prompt-10.*.err' | head -n 1)" "does not prove a merge"
+has "after_mode: done — warning kept in the run's .err" "$(find "$ws/.chirat/runs" -name 'demo.prompt-10.*.err' ! -name '*.review.err' | head -n 1)" "does not prove a merge"
 rm -f "$ws/docs/plans/demo.prompt-10.md" "$ws"/docs/plans/demo.prompt-[78].md
 
 # --- misnamed pending file, logged once ----------------------------------------
@@ -2093,20 +2130,20 @@ rm -f "$FAKE_TN" "$sf"
 rm -f "$ws"/.chirat/runs/*
 nprompt demo.prompt-1.md sonnet pending
 FAKE_TNERR='[!] -sender is no longer supported and will be ignored' FAKE_SF=$sf "$watch" --once >/dev/null 2>&1
-nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" | head -n 1)
+nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" ! -name '*.review.err' | head -n 1)
 has "notify stderr: header in .err" "$nerr" "notify: terminal-notifier said:"
 has "notify stderr: line in .err" "$nerr" "[!] -sender is no longer supported"
 rm -f "$FAKE_TN" "$sf" "$ws"/.chirat/runs/*
 
 nprompt demo.prompt-1.md sonnet pending
 FAKE_TNEXIT=2 FAKE_SF=$sf "$watch" --once >/dev/null 2>&1
-nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" | head -n 1)
+nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" ! -name '*.review.err' | head -n 1)
 has "notify exit: line in .err" "$nerr" "notify: terminal-notifier exit 2"
 rm -f "$FAKE_TN" "$sf" "$ws"/.chirat/runs/*
 
 nprompt demo.prompt-1.md sonnet pending
 FAKE_SF=$sf "$watch" --once >/dev/null 2>&1
-nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" | head -n 1)
+nerr=$(find "$ws/.chirat/runs" -name "demo.prompt-1.*.err" ! -name '*.review.err' | head -n 1)
 if grep -q 'notify:' "$nerr"; then ko "quiet notify: nothing in .err"; else ok "quiet notify: nothing in .err"; fi
 rm -f "$FAKE_TN" "$sf"
 
@@ -2996,6 +3033,331 @@ eq "T21: its prompt is untouched" running "$(pst j1 demo.prompt-1.md)"
 absent "T21: nothing in its .err" "$par/j1/.chirat/runs/demo.prompt-1.20260101-000001.err"
 kill "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
 rm -rf "$(plock j1)"
+unset CHIRAT_NOTIFY
+
+# --- automatic review after done (R1–R13 of the prompt that introduced it) ---
+# A workspace of its own; FAKE_COMMIT=1 gives each run a branch, which the
+# review needs. The fake's review call is described with the fake above.
+
+rv=$tmp/rv
+mkdir -p "$rv"/docs/{plans,status} "$rv/repos" "$rv/.chirat"
+git init -q -b main "$rv/repos/demo"
+git -C "$rv/repos/demo" commit -q --allow-empty -m init
+git -C "$rv" init -q
+printf '%s\n' "$rv" >"$XDG_CONFIG_HOME/chirat/workspaces"
+today=$(date +%Y-%m-%d)
+export CHIRAT_NOTIFY=0
+rvp() { # rvp <file> <model> <branch> [body line…]: a pending prompt in $rv
+  local f=$1 m=$2 b=$3
+  shift 3
+  {
+    printf '%s\n' '---' "model: $m" 'status: pending' 'repo: demo' "branch: $b" '---' "# $f"
+    [ $# -eq 0 ] || printf '%s\n' "$@"
+  } >"$rv/docs/plans/$f"
+}
+rvst() { "$rp" get "$rv/docs/plans/$1" status; }
+rvv() { "$rp" get "$rv/docs/plans/$1" review_verdict 2>/dev/null || true; }
+rvlatest() { awk -F'\t' -v s="${1%.md}" '$2 == s' "$rv/.chirat/LATEST" 2>/dev/null; }
+rvreviews() { awk -F'\t' -v f="docs/plans/$1" '$1 == f' "$FAKE_REVIEWS" 2>/dev/null | wc -l | tr -d ' '; }
+rvrun() { FAKE_COMMIT=1 "$watch" --once >"$tmp/rv.out" 2>"$tmp/rv.err"; }
+rvfiles() { # rvfiles <stem>: what the run left under runs/ and the status dir, by shape
+  (cd "$rv" && find .chirat/runs docs/status -type f) 2>/dev/null | grep -F "$1." | sed "s/[0-9]\{8\}-[0-9]\{6\}/STAMP/; s/$today/TODAY/" | sort
+}
+
+# R1 default: a done run is reviewed, the verdict lands in the prompt
+rvp demo.prompt-1.md sonnet feat/r1
+rvrun
+eq "R1: --once exits 0" 0 $?
+eq "R1: prompt is done" "done" "$(rvst demo.prompt-1.md)"
+eq "R1: review_verdict: merge-ready" merge-ready "$(rvv demo.prompt-1.md)"
+exists "R1: review file" -f "$rv/docs/status/$today-demo.prompt-1.review.md"
+exists "R1: .review.json holds the session's stdout" -s "$(first "$rv"/.chirat/runs/demo.prompt-1.*.review.json)"
+has "R1: .review.err holds its stderr" "$(first "$rv"/.chirat/runs/demo.prompt-1.*.review.err)" "fake review stderr"
+absent "R1: lock released" "$rv/.chirat/lock"
+eq "R1: one LATEST line, done" "done" "$(rvlatest demo.prompt-1.md | cut -f3)"
+eq "R1: one review call" 1 "$(rvreviews demo.prompt-1.md)"
+eq "R1: review runs the reviewer agent" chirat:reviewer "$(sed -n '/^--agent$/{n;p;}' "$FAKE_ARGV.review")"
+eq "R1: review is given the prompt's path" "Review docs/plans/demo.prompt-1.md" "$(sed -n '/^-p$/{n;p;}' "$FAKE_ARGV.review")"
+eq "R1: review from the workspace root" "PWD=$rv" "$(grep '^PWD=' "$FAKE_ARGV.review")"
+eq "R1: review with the run's permission mode" auto "$(sed -n '/^--permission-mode$/{n;p;}' "$FAKE_ARGV.review")"
+has "R1: review with --permission-prompts none" "$FAKE_ARGV.review" "--permission-prompts"
+eq "R1: the run's own argv is not the review's" "/chirat:next docs/plans/demo.prompt-1.md" "$(sed -n '/^-p$/{n;p;}' "$FAKE_ARGV")"
+eq "R1: files of a reviewed run" ".chirat/runs/demo.prompt-1.STAMP.err
+.chirat/runs/demo.prompt-1.STAMP.json
+.chirat/runs/demo.prompt-1.STAMP.review.err
+.chirat/runs/demo.prompt-1.STAMP.review.json
+docs/status/TODAY-demo.prompt-1.review.md" "$(rvfiles demo.prompt-1)"
+eq "R1: one log line for the run" 1 "$(awk -F'\t' -v w="$rv" '$2 == w && $3 == "docs/plans/demo.prompt-1.md"' "$log" | wc -l | tr -d ' ')"
+eq "R1: verdict and review file committed with the run log" "" "$(git -C "$rv" status --porcelain -- docs/plans/demo.prompt-1.md "docs/status/$today-demo.prompt-1.review.md")"
+
+# R2 needs changes: reported, nothing else changes; after: behaves as before
+rvp demo.prompt-2.md sonnet feat/r2 'fake-review: needs changes'
+rvp demo.prompt-3.md sonnet feat/r3
+"$rp" set "$rv/docs/plans/demo.prompt-3.md" after feat/r2
+rvrun
+eq "R2: review_verdict: needs-changes" needs-changes "$(rvv demo.prompt-2.md)"
+eq "R2: prompt still done" "done" "$(rvst demo.prompt-2.md)"
+eq "R2: the after: prompt waits for the merge as without a review" "branch feat/r2 is not merged into main" "$("$rp" check "$rv" "$rv/docs/plans/demo.prompt-3.md")"
+eq "R2: the after: prompt is not run" pending "$(rvst demo.prompt-3.md)"
+git -C "$rv/repos/demo" merge -q --no-edit feat/r2
+rvrun
+eq "R2: after the merge the after: prompt runs" "done" "$(rvst demo.prompt-3.md)"
+git -C "$rv/repos/demo" merge -q --no-edit feat/r1
+git -C "$rv/repos/demo" merge -q --no-edit feat/r3
+
+# R3 off: in the prompt, in the config; the prompt key wins over the config
+unset CHIRAT_NOTIFY
+rm -f "$FAKE_OSA"
+rvp demo.prompt-4.md sonnet feat/r4
+"$rp" set "$rv/docs/plans/demo.prompt-4.md" review off
+FAKE_SF=$rv/docs/status/2026-10-29-demo.prompt-4.md rvrun
+eq "R3: review: off — no review call" 0 "$(rvreviews demo.prompt-4.md)"
+eq "R3: review: off — no key" "" "$(rvv demo.prompt-4.md)"
+eq "R3: review: off — the files of 0.3.3" ".chirat/runs/demo.prompt-4.STAMP.err
+.chirat/runs/demo.prompt-4.STAMP.json
+docs/status/2026-10-29-demo.prompt-4.md" "$(rvfiles demo.prompt-4)"
+eq "R3: review: off — one notification, today's text" "display notification \"demo.prompt-4 done → review docs/status/2026-10-29-demo.prompt-4.md, merge feat/r4\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
+rm -f "$FAKE_OSA"
+printf 'review=off\n' >"$rv/.chirat/config"
+rvp demo.prompt-5.md sonnet feat/r5
+FAKE_SF=$rv/docs/status/2026-10-29-demo.prompt-5.md rvrun
+eq "R3: review=off — no review call" 0 "$(rvreviews demo.prompt-5.md)"
+eq "R3: review=off — no key" "" "$(rvv demo.prompt-5.md)"
+eq "R3: review=off — the files of 0.3.3" ".chirat/runs/demo.prompt-5.STAMP.err
+.chirat/runs/demo.prompt-5.STAMP.json
+docs/status/2026-10-29-demo.prompt-5.md" "$(rvfiles demo.prompt-5)"
+eq "R3: review=off — one notification, today's text" "display notification \"demo.prompt-5 done → review docs/status/2026-10-29-demo.prompt-5.md, merge feat/r5\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
+eq "R3: review=off — LATEST line as in 0.3.3" "demo.prompt-5	done	feat/r5	$(git -C "$rv/repos/demo" rev-parse --short feat/r5)	0" "$(rvlatest demo.prompt-5.md | cut -f2-6)"
+"$watch" status rv >"$tmp/st.out" 2>&1
+has "R3: review=off — status next: line as in 0.3.3" "$tmp/st.out" "  next: review demo.prompt-5 (feat/r5, docs/status/2026-10-29-demo.prompt-5.md), then merge; releases nothing"
+rm -f "$FAKE_OSA"
+rvp demo.prompt-6.md sonnet feat/r6
+"$rp" set "$rv/docs/plans/demo.prompt-6.md" review on
+CHIRAT_NOTIFY=0 rvrun
+eq "R3: review: on in the prompt beats review=off" merge-ready "$(rvv demo.prompt-6.md)"
+rm -f "$rv/.chirat/config"
+git -C "$rv/repos/demo" merge -q --no-edit feat/r4
+git -C "$rv/repos/demo" merge -q --no-edit feat/r5
+git -C "$rv/repos/demo" merge -q --no-edit feat/r6
+export CHIRAT_NOTIFY=0
+
+# R4 model: prompt key > config > default (opus; fable for an opus prompt)
+rvmodel() { awk -F'\t' -v f="docs/plans/$1" '$1 == f { m = $2 } END { print m }' "$FAKE_REVIEWS"; }
+printf 'review_model=sonnet\n' >"$rv/.chirat/config"
+rvp demo.prompt-7.md sonnet feat/r7
+"$rp" set "$rv/docs/plans/demo.prompt-7.md" review_model haiku
+rvrun
+eq "R4: the prompt's review_model wins over the config" haiku "$(rvmodel demo.prompt-7.md)"
+rvp demo.prompt-8.md opus feat/r8
+rvrun
+eq "R4: the config's review_model wins over the default" sonnet "$(rvmodel demo.prompt-8.md)"
+rm -f "$rv/.chirat/config"
+rvp demo.prompt-9.md sonnet feat/r9
+rvrun
+eq "R4: default opus" opus "$(rvmodel demo.prompt-9.md)"
+eq "R4: the run itself keeps its own model" sonnet "$(sed -n '/^--model$/{n;p;}' "$FAKE_ARGV")"
+rvp demo.prompt-10.md opus feat/r10
+rvrun
+eq "R4: fable for an opus prompt" fable "$(rvmodel demo.prompt-10.md)"
+for b in r7 r8 r9 r10; do git -C "$rv/repos/demo" merge -q --no-edit "feat/$b"; done
+
+# R5 failure: exit, no file, an old file, no verdict line
+rvp demo.prompt-11.md sonnet feat/r11 'fake-review: exit 3'
+rvrun
+eq "R5: exit 3 → failed" failed "$(rvv demo.prompt-11.md)"
+has "R5: exit 3 → reason in .review.err" "$(first "$rv"/.chirat/runs/demo.prompt-11.*.review.err)" "review failed: claude exited 3"
+eq "R5: exit 3 → prompt still done" "done" "$(rvst demo.prompt-11.md)"
+absent "R5: exit 3 → lock released" "$rv/.chirat/lock"
+rvp demo.prompt-12.md sonnet feat/r12 'fake-review: none'
+rvrun
+eq "R5: no review file → failed" failed "$(rvv demo.prompt-12.md)"
+has "R5: no review file → reason in .review.err" "$(first "$rv"/.chirat/runs/demo.prompt-12.*.review.err)" "review failed: no review file written"
+rvp demo.prompt-13.md sonnet feat/r13 'fake-review: none'
+printf 'Verdict: merge-ready\n' >"$rv/docs/status/2026-01-01-demo.prompt-13.review.md"
+touch -t 202601010000 "$rv/docs/status/2026-01-01-demo.prompt-13.review.md"
+rvrun
+eq "R5: a review file older than the step is not taken" failed "$(rvv demo.prompt-13.md)"
+rvp demo.prompt-14.md sonnet feat/r14 'fake-review: junk'
+rvrun
+eq "R5: no Verdict: line → failed" failed "$(rvv demo.prompt-14.md)"
+has "R5: no Verdict: line → reason in .review.err" "$(first "$rv"/.chirat/runs/demo.prompt-14.*.review.err)" "no 'Verdict: merge-ready' or 'Verdict: needs changes' line in docs/status/$today-demo.prompt-14.review.md"
+for b in r11 r12 r13 r14; do git -C "$rv/repos/demo" merge -q --no-edit "feat/$b"; done
+
+# R6 + R12 (stop): TERM or HUP to the watcher during the review
+unset CHIRAT_NOTIFY
+n=15
+for s in TERM HUP; do
+  f=demo.prompt-$n.md
+  rvp "$f" sonnet "feat/r$n" 'fake-review: sleep 30'
+  rm -f "$FAKE_OSA"
+  FAKE_COMMIT=1 "$watch" --once >"$tmp/rv.out" 2>"$tmp/rv.err" &
+  wpid=$!
+  until_true 100 [ "$(rvreviews "$f")" = 1 ]
+  until_true 50 test -s "$rv/.chirat/lock/claude.pid"
+  rgrp=$(cat "$rv/.chirat/lock/claude.pid" 2>/dev/null)
+  sleep 0.3
+  kill -"$s" "$wpid"
+  wait "$wpid"
+  eq "R6 ($s): watcher exits 130" 130 $?
+  if [ -n "$rgrp" ] && ! kill -0 -- "-$rgrp" 2>/dev/null; then ok "R6 ($s): the review's group is gone"; else ko "R6 ($s): the review's group is gone" "group [$rgrp]"; fi
+  eq "R6 ($s): prompt still done" "done" "$(rvst "$f")"
+  eq "R6 ($s): no review_verdict" "" "$(rvv "$f")"
+  eq "R6 ($s): LATEST has the run's line, not interrupted" "done	0" "$(rvlatest "$f" | cut -f3,6)"
+  if grep -q "	interrupted" "$rv/.chirat/LATEST"; then ko "R6 ($s): no interrupted line in LATEST" "$(cat "$rv/.chirat/LATEST")"; else ok "R6 ($s): no interrupted line in LATEST"; fi
+  absent "R6 ($s): lock released" "$rv/.chirat/lock"
+  has "R6 ($s): .review.err notes the stop" "$(first "$rv"/.chirat/runs/demo.prompt-$n.*.review.err)" "review interrupted (SIG$s); prompt left 'done', no verdict"
+  eq "R12 ($s): only the first notification" 1 "$(grep -c '^display notification' "$FAKE_OSA")"
+  has "R12 ($s): ... and it is the done one" "$FAKE_OSA" "demo.prompt-$n done → review started (opus)"
+  git -C "$rv/repos/demo" merge -q --no-edit "feat/r$n"
+  n=$((n + 1))
+done
+export CHIRAT_NOTIFY=0
+
+# R7 blocked and failed runs are not reviewed
+rvp demo.prompt-17.md sonnet feat/r17
+FAKE_FINAL=blocked rvrun
+eq "R7: blocked → no review call" 0 "$(rvreviews demo.prompt-17.md)"
+eq "R7: blocked → no key" "" "$(rvv demo.prompt-17.md)"
+rvp demo.prompt-18.md sonnet feat/r18
+FAKE_MODE=noflip FAKE_EXIT=1 rvrun
+eq "R7: failed → no review call" 0 "$(rvreviews demo.prompt-18.md)"
+eq "R7: failed run is failed" failed "$(rvst demo.prompt-18.md)"
+rvp demo.prompt-19.md sonnet feat/r19
+"$watch" --once >/dev/null 2>&1
+eq "R7: done without a branch → no review call" 0 "$(rvreviews demo.prompt-19.md)"
+rm -f "$rv"/docs/plans/demo.prompt-1[789].md
+
+# R8 status_file_for never returns a review file; review_file_for does
+rm -f "$rv"/docs/plans/*.md "$rv"/docs/status/*
+git -C "$rv/repos/demo" checkout -q -b feat/r20
+git -C "$rv/repos/demo" commit -q --allow-empty -m r20
+git -C "$rv/repos/demo" checkout -q main
+rvp demo.prompt-20.md sonnet feat/r20
+"$rp" set "$rv/docs/plans/demo.prompt-20.md" status "done"
+printf x >"$rv/docs/status/2026-10-29-demo.prompt-20.md"
+touch -t 202610290000 "$rv/docs/status/2026-10-29-demo.prompt-20.md"
+printf x >"$rv/docs/status/2026-10-30-demo.prompt-20.review.md"
+touch -t 202610300000 "$rv/docs/status/2026-10-30-demo.prompt-20.review.md"
+rvnext() { "$watch" status rv 2>&1 | grep '^  next:'; }
+eq "R8: a newer .review.md is not the status file" "  next: review demo.prompt-20 (feat/r20, docs/status/2026-10-29-demo.prompt-20.md), then merge; releases nothing" "$(rvnext)"
+printf x >"$rv/docs/status/2026-10-31-review-demo.prompt-20.md"
+touch -t 202610310000 "$rv/docs/status/2026-10-31-review-demo.prompt-20.md"
+eq "R8: a newer *-review-<stem>.md is not the status file" "  next: review demo.prompt-20 (feat/r20, docs/status/2026-10-29-demo.prompt-20.md), then merge; releases nothing" "$(rvnext)"
+"$rp" set "$rv/docs/plans/demo.prompt-20.md" review_verdict needs-changes
+eq "R8: with a verdict, next: names the newest review file (old shape)" "  next: review demo.prompt-20 (feat/r20, docs/status/2026-10-29-demo.prompt-20.md; review: needs-changes, docs/status/2026-10-31-review-demo.prompt-20.md), then merge; releases nothing" "$(rvnext)"
+touch -t 202611010000 "$rv/docs/status/2026-10-30-demo.prompt-20.review.md"
+eq "R8: ... or the newest of the new shape" "  next: review demo.prompt-20 (feat/r20, docs/status/2026-10-29-demo.prompt-20.md; review: needs-changes, docs/status/2026-10-30-demo.prompt-20.review.md), then merge; releases nothing" "$(rvnext)"
+printf x >"$rv/docs/status/2026-11-02-demo.prompt-2.review.md"
+eq "R8: prompt-2's review file is not prompt-20's" "docs/status/2026-10-30-demo.prompt-20.review.md" "$(rvnext | sed 's/.*review: needs-changes, //; s/), then.*//')"
+git -C "$rv/repos/demo" merge -q --no-edit feat/r20
+rm -f "$rv"/docs/plans/*.md "$rv"/docs/status/*
+
+# R9 retry: a stale review_verdict does not survive
+rvp demo.prompt-21.md sonnet feat/r21 'fake-review: none'
+"$rp" set "$rv/docs/plans/demo.prompt-21.md" review_verdict merge-ready
+rvrun
+eq "R9: a stale merge-ready is replaced by this run's failed" failed "$(rvv demo.prompt-21.md)"
+rvp demo.prompt-22.md sonnet feat/r22
+"$rp" set "$rv/docs/plans/demo.prompt-22.md" review off
+"$rp" set "$rv/docs/plans/demo.prompt-22.md" review_verdict merge-ready
+rvrun
+eq "R9: a stale verdict goes when the retry is not reviewed" "" "$(rvv demo.prompt-22.md)"
+for b in r21 r22; do git -C "$rv/repos/demo" merge -q --no-edit "feat/$b"; done
+
+# R12 notifications: two in order with the review on; a failed review names its .review.err
+unset CHIRAT_NOTIFY
+rm -f "$FAKE_OSA"
+rvp demo.prompt-23.md sonnet feat/r23
+FAKE_SF=$rv/docs/status/2026-10-29-demo.prompt-23.md rvrun
+eq "R12: two notifications, in order, with the texts of the review" "display notification \"demo.prompt-23 done → review started (opus), docs/status/2026-10-29-demo.prompt-23.md\" with title \"chirat: done\" subtitle \"rv\"
+display notification \"demo.prompt-23 review: merge-ready → docs/status/$today-demo.prompt-23.review.md, merge feat/r23\" with title \"chirat: review\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
+rm -f "$FAKE_OSA"
+rvp demo.prompt-24.md sonnet feat/r24 'fake-review: exit 2'
+rvrun
+run24=$(basename "$(first "$rv"/.chirat/runs/demo.prompt-24.*.review.err)" .review.err)
+eq "R12: a failed review names its .review.err" "display notification \"demo.prompt-24 review: failed → .chirat/runs/$run24.review.err, merge feat/r24\" with title \"chirat: review\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA" | tail -n 1)"
+rm -f "$FAKE_OSA" "$FAKE_OPEN"
+rvp demo.prompt-25.md sonnet feat/r25
+CHIRAT_NOTIFY_OPEN=1 rvrun
+eq "R12: CHIRAT_NOTIFY_OPEN=1 opens the review file on the second" "$rv/docs/status/$today-demo.prompt-25.review.md" "$(cat "$FAKE_OPEN" 2>/dev/null)"
+rm -f "$FAKE_OSA" "$FAKE_OPEN"
+mkdir -p "$tmp/tn"
+PATH=$tmp/tn:$PATH
+printf 'notify_open=claude://claude.ai/project/x\n' >"$rv/.chirat/config"
+rvp demo.prompt-26.md sonnet feat/r26
+rvrun
+eq "R12: terminal-notifier: both with -open notify_open, same group" "2 2 2" "$(grep -c '^-open$' "$FAKE_TN") $(grep -c '^claude://claude.ai/project/x$' "$FAKE_TN") $(grep -c '^chirat:rv$' "$FAKE_TN")"
+PATH=${PATH#"$tmp/tn:"}
+rm -f "$FAKE_TN" "$rv/.chirat/config"
+for b in r23 r24 r25 r26; do git -C "$rv/repos/demo" merge -q --no-edit "feat/$b"; done
+export CHIRAT_NOTIFY=0
+
+# R13 lint: review_model equal to model is a warning, not an error
+rvp demo.prompt-27.md sonnet feat/r27
+"$rp" set "$rv/docs/plans/demo.prompt-27.md" status draft
+"$rp" lint "$rv" >/dev/null 2>"$tmp/lint.err"
+lint_rc=$?
+"$rp" set "$rv/docs/plans/demo.prompt-27.md" review_model sonnet
+"$rp" lint "$rv" >/dev/null 2>"$tmp/lint.err"
+eq "R13: equal → exit code as without the key" "$lint_rc" "$?"
+has "R13: equal → the warning" "$tmp/lint.err" "docs/plans/demo.prompt-27.md: review_model: sonnet equals model: — reviewer on the author's model"
+"$rp" set "$rv/docs/plans/demo.prompt-27.md" review_model fable
+"$rp" lint "$rv" >/dev/null 2>"$tmp/lint.err"
+eq "R13: different → no warning" "" "$(cat "$tmp/lint.err")"
+"$rp" unset "$rv/docs/plans/demo.prompt-27.md" review_model
+"$rp" lint "$rv" >/dev/null 2>"$tmp/lint.err"
+eq "R13: absent → no warning" "" "$(cat "$tmp/lint.err")"
+rm -f "$rv/docs/plans/demo.prompt-27.md"
+
+# R11 --dry-run prints the review command and starts nothing
+rvp demo.prompt-28.md opus feat/r28
+: >"$FAKE_REVIEWS"
+before=$(fs_snapshot "$rv")
+out=$("$watch" --once --dry-run 2>/dev/null)
+has "R11: dry-run prints the review command with the resolved model" <(printf '%s\n' "$out") "claude -p Review\\ docs/plans/demo.prompt-28.md --agent chirat:reviewer --model fable --permission-mode auto --permission-prompts none --output-format json >$rv/.chirat/runs/demo.prompt-28."
+eq "R11: ... on the line after the run's command" "then, if it ends done:" "$(printf '%s\n' "$out" | sed -n 2p | cut -c1-22)"
+eq "R11: dry-run starts no review" "" "$(cat "$FAKE_REVIEWS")"
+eq "R11: dry-run writes nothing" "$before" "$(fs_snapshot "$rv")"
+"$rp" set "$rv/docs/plans/demo.prompt-28.md" review off
+eq "R11: review off → no review line" 0 "$("$watch" --once --dry-run 2>/dev/null | grep -c 'agent chirat:reviewer')"
+rm -f "$rv/docs/plans/demo.prompt-28.md"
+
+# doctor <ws>: the effective review setting
+rvdoc() { "$watch" doctor "$rv" 2>&1 | grep '^ok   review:'; }
+eq "doctor: review on by default" "ok   review: on (model: opus; fable for opus prompts)" "$(rvdoc)"
+printf 'review_model=sonnet\n' >"$rv/.chirat/config"
+eq "doctor: review_model from the config" "ok   review: on (model: sonnet)" "$(rvdoc)"
+printf 'review=off\n' >"$rv/.chirat/config"
+eq "doctor: review off" "ok   review: off" "$(rvdoc)"
+rm -f "$rv/.chirat/config"
+
+# R10 parallel: a workspace whose review runs is not handed its next prompt
+mkpws rv1 rv2
+pprompt rv1 demo.prompt-1.md
+printf 'fake-review: sleep 4\n' >>"$par/rv1/docs/plans/demo.prompt-1.md"
+pprompt rv1 demo.prompt-2.md
+pprompt rv2 demo.prompt-5.md 1
+pcfg rv1 rv2
+preset
+: >"$FAKE_REVIEWS"
+FAKE_COMMIT=1 "$watch" --interval 1 --max-parallel 2 >"$tmp/out" 2>"$tmp/stderr" &
+wpid=$!
+until_true 100 [ "$(awk -F'\t' -v f="docs/plans/demo.prompt-1.md" '$1 == f' "$FAKE_REVIEWS" | wc -l | tr -d ' ')" -ge 1 ]
+held=1
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  [ -d "$(plock rv1)" ] || break
+  [ "$(pst rv1 demo.prompt-2.md)" = pending ] || held=0
+  sleep 0.2
+done
+eq "R10: rv1's next prompt waits while its review runs" 1 "$held"
+until_true 150 pst_is rv2 demo.prompt-5.md "done"
+eq "R10: rv2 ran meanwhile (the cap was not the reason)" "done" "$(pst rv2 demo.prompt-5.md)"
+until_true 200 pst_is rv1 demo.prompt-2.md "done"
+eq "R10: rv1's next prompt runs once the review is over" "done" "$(pst rv1 demo.prompt-2.md)"
+until_true 100 runs_at_least 3
+stop_watcher "$wpid"
+r1=$("$rp" get "$par/rv1/docs/plans/demo.prompt-1.md" review_verdict)
+eq "R10: rv1's first prompt got its verdict" merge-ready "$r1"
 unset CHIRAT_NOTIFY
 
 # --- summary -------------------------------------------------------------
