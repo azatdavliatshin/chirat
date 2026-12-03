@@ -103,7 +103,8 @@ until_true() { # until_true <tenths of a second> <command…>: poll until it suc
 # <status_dir>/<today>-<stem>.review.md with the verdict of the prompt body's
 # `fake-review:` line — `merge-ready` (also without the line), `needs
 # changes`, `none` (no file), `exit N` (no file, exit N), `sleep N` (then
-# merge-ready), `junk` (a file without a Verdict: line).
+# merge-ready), `junk` (a file without a Verdict: line), `write-sleep N` (the
+# file first, then sleep N).
 
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/claude" <<'EOF'
@@ -131,10 +132,12 @@ case " $* " in
       none) exit 0 ;;
       exit\ *) exit "${fr#exit }" ;;
       sleep\ *) sleep "${fr#sleep }"; fr=merge-ready ;;
+      write-sleep\ *) post=${fr#write-sleep }; fr=merge-ready ;;
       junk) printf '# Review\n\nno verdict here\n' >"$out"; exit 0 ;;
       '') fr=merge-ready ;;
     esac
     printf '# Review %s\n\n| id | severity | file:line | what | why |\n|---|---|---|---|---|\n\nVerdict: %s\n' "${stem%.md}" "$fr" >"$out"
+    [ -z "${post:-}" ] || sleep "$post"
     exit 0 ;;
 esac
 { printf '%s\n' "$@"; echo "PWD=$PWD"; } >"$FAKE_ARGV"
@@ -3058,6 +3061,8 @@ rvp() { # rvp <file> <model> <branch> [body line…]: a pending prompt in $rv
 rvst() { "$rp" get "$rv/docs/plans/$1" status; }
 rvv() { "$rp" get "$rv/docs/plans/$1" review_verdict 2>/dev/null || true; }
 rvlatest() { awk -F'\t' -v s="${1%.md}" '$2 == s' "$rv/.chirat/LATEST" 2>/dev/null; }
+rvreviews_is() { [ "$(rvreviews "$1")" = "$2" ]; }
+reviews_at_least() { [ "$(rvreviews "$1")" -ge "$2" ]; }
 rvreviews() { awk -F'\t' -v f="docs/plans/$1" '$1 == f' "$FAKE_REVIEWS" 2>/dev/null | wc -l | tr -d ' '; }
 rvrun() { FAKE_COMMIT=1 "$watch" --once >"$tmp/rv.out" 2>"$tmp/rv.err"; }
 rvfiles() { # rvfiles <stem>: what the run left under runs/ and the status dir, by shape
@@ -3192,7 +3197,7 @@ for s in TERM HUP; do
   rm -f "$FAKE_OSA"
   FAKE_COMMIT=1 "$watch" --once >"$tmp/rv.out" 2>"$tmp/rv.err" &
   wpid=$!
-  until_true 100 [ "$(rvreviews "$f")" = 1 ]
+  until_true 100 rvreviews_is "$f" 1
   until_true 50 test -s "$rv/.chirat/lock/claude.pid"
   rgrp=$(cat "$rv/.chirat/lock/claude.pid" 2>/dev/null)
   sleep 0.3
@@ -3212,6 +3217,40 @@ for s in TERM HUP; do
   n=$((n + 1))
 done
 export CHIRAT_NOTIFY=0
+
+# R3: a review file finished just before the stop is in the stop's commit
+f=demo.prompt-30.md
+rvp "$f" sonnet feat/r30 'fake-review: write-sleep 30'
+FAKE_COMMIT=1 "$watch" --once >"$tmp/rv.out" 2>"$tmp/rv.err" &
+wpid=$!
+until_true 100 rvreviews_is "$f" 1
+until_true 50 test -s "$rv/.chirat/lock/claude.pid"
+until_true 50 test -f "$rv/docs/status/$today-demo.prompt-30.review.md"
+sleep 0.3
+kill -TERM "$wpid"
+wait "$wpid"
+eq "R3: watcher exits 130" 130 $?
+if git -C "$rv" show --name-only --format= HEAD | grep -qx "docs/status/$today-demo.prompt-30.review.md"; then ok "R3: the stop's commit holds the review file"; else ko "R3: the stop's commit holds the review file" "$(git -C "$rv" show --name-only --format= HEAD)"; fi
+eq "R3: no review_verdict" "" "$(rvv "$f")"
+eq "R3: no review file left uncommitted" "" "$(git -C "$rv" status --short -- "docs/status/$today-demo.prompt-30.review.md")"
+git -C "$rv/repos/demo" merge -q --no-edit feat/r30
+
+# R5 verdict_of: markdown emphasis and look-alikes
+eval "$(sed -n '/^verdict_of() {/,/^}/p' "$watch")"
+vf=$tmp/verdict.md
+vo() { printf '%b' "$1" >"$vf"; verdict_of "$vf"; }
+eq "verdict_of: plain" merge-ready "$(vo 'Verdict: merge-ready\n')"
+eq "verdict_of: bold label" merge-ready "$(vo '**Verdict:** merge-ready\n')"
+eq "verdict_of: bold line" needs-changes "$(vo '**Verdict: needs changes**\n')"
+# shellcheck disable=SC2016 # the backticks are test input
+eq "verdict_of: backticks" merge-ready "$(vo '`Verdict: merge-ready`\n')"
+eq "verdict_of: capital and dot" needs-changes "$(vo 'Verdict: Needs changes.\n')"
+eq "verdict_of: indented" merge-ready "$(vo '  Verdict: merge-ready\n')"
+eq "verdict_of: the unfilled template line" failed "$(vo 'Verdict: merge-ready | needs changes\n')"
+eq "verdict_of: empty value" failed "$(vo 'Verdict:\n')"
+eq "verdict_of: prose before the label" failed "$(vo 'The verdict: merge-ready\n')"
+eq "verdict_of: no such line" failed "$(vo 'nothing\n')"
+eq "verdict_of: the last line wins" needs-changes "$(vo 'Verdict: merge-ready\nVerdict: needs changes\n')"
 
 # R7 blocked and failed runs are not reviewed
 rvp demo.prompt-17.md sonnet feat/r17
@@ -3334,7 +3373,7 @@ rm -f "$rv/.chirat/config"
 # R10 parallel: a workspace whose review runs is not handed its next prompt
 mkpws rv1 rv2
 pprompt rv1 demo.prompt-1.md
-printf 'fake-review: sleep 4\n' >>"$par/rv1/docs/plans/demo.prompt-1.md"
+printf 'fake-review: sleep 5\n' >>"$par/rv1/docs/plans/demo.prompt-1.md"
 pprompt rv1 demo.prompt-2.md
 pprompt rv2 demo.prompt-5.md 1
 pcfg rv1 rv2
@@ -3342,14 +3381,15 @@ preset
 : >"$FAKE_REVIEWS"
 FAKE_COMMIT=1 "$watch" --interval 1 --max-parallel 2 >"$tmp/out" 2>"$tmp/stderr" &
 wpid=$!
-until_true 100 [ "$(awk -F'\t' -v f="docs/plans/demo.prompt-1.md" '$1 == f' "$FAKE_REVIEWS" | wc -l | tr -d ' ')" -ge 1 ]
-held=1
+until_true 100 reviews_at_least demo.prompt-1.md 1
+held=1 seen=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   [ -d "$(plock rv1)" ] || break
-  [ "$(pst rv1 demo.prompt-2.md)" = pending ] || held=0
+  if [ "$(pst rv1 demo.prompt-2.md)" = pending ]; then seen=$((seen + 1)); else held=0; fi
   sleep 0.2
 done
 eq "R10: rv1's next prompt waits while its review runs" 1 "$held"
+if [ "$seen" -ge 1 ]; then ok "R10: the review was observed in progress (lock held, next prompt pending)"; else ko "R10: the review was observed in progress (lock held, next prompt pending)" "seen=$seen"; fi
 until_true 150 pst_is rv2 demo.prompt-5.md "done"
 eq "R10: rv2 ran meanwhile (the cap was not the reason)" "done" "$(pst rv2 demo.prompt-5.md)"
 until_true 200 pst_is rv1 demo.prompt-2.md "done"
