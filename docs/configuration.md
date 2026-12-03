@@ -28,7 +28,8 @@ branch, never on `main`. Pushes, in both, are yours.
 Everything chirat writes for itself is under `.chirat/`; everything a human
 reads stays under `docs/`. An optional `.chirat/config` has `key=value` lines,
 `#` comments, no quotes, paths relative to the workspace root; unknown keys
-are ignored and a line without `=` is a warning.
+are ignored and a line without `=` is a warning. A comment is a whole line:
+text after a value is part of the value.
 
 | Key | Default | Meaning |
 |---|---|---|

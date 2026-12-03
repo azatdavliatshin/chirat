@@ -885,7 +885,7 @@ interrupted() {
     secs=$(( $(date +%s) - current_started ))
     write_latest "$current_ws" "$review_file" "$(basename "$review_file" .md)" "$review_exit" "$secs"
     release_lock
-    commit_run_log "$current_ws" "$(basename "$review_file" .md)" "${review_file#"$current_ws"/}"
+    commit_run_log "$current_ws" "$(basename "$review_file" .md)" "${review_file#"$current_ws"/}" "$(review_file_for "$current_ws" "$(basename "$review_file" .md)" "$review_t0")"
     log_line "$current_ws" "${review_file#"$current_ws"/}" "$current_model" "$review_exit" "$secs" >/dev/null
     exit 130
   fi
@@ -1051,7 +1051,7 @@ review_cmd() {
 # needs-changes or failed (anything else, or none)
 verdict_of() {
   local v
-  v=$(sed -n 's/^Verdict:[[:space:]]*//p' "$1" 2>/dev/null | tail -n 1 | tr -d '*`' | tr '[:upper:]' '[:lower:]')
+  v=$(tr -d '*_`' <"$1" 2>/dev/null | sed -n 's/^[[:space:]]*Verdict:[[:space:]]*//p' | tail -n 1 | tr '[:upper:]' '[:lower:]')
   v=${v%"${v##*[![:space:].]}"}
   case $v in
     merge-ready) echo merge-ready ;;
@@ -1310,13 +1310,13 @@ runner() {
 # run (own process group, claude_pid, wait), with current_file already clear
 # so that a stop now never touches the prompt's status (`interrupted`, review
 # branch). Sets `review_verdict:` and sends the second notification.
-review_file="" review_err="" review_exit="" review_rf=""
+review_file="" review_err="" review_exit="" review_rf="" review_t0=0
 review_step() {
   local ws=$1 file=$2 rel=$3 stem=$4 run=$5 rc t0 verdict why=""
   local rout=$ws/.chirat/runs/$5.review.json rerr=$ws/.chirat/runs/$5.review.err
   review_file=$file review_err=$rerr review_exit=$7
   review_cmd "$rel" "$6"
-  t0=$(date +%s)
+  t0=$(date +%s) review_t0=$t0
   set -m
   (
     cd "$ws" || exit 127

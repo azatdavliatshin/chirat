@@ -119,6 +119,11 @@ else
 fi
 exists ".chirat/config exists in a new workspace" -f "$ws/.chirat/config"
 has ".chirat/config documents plans_dir" "$ws/.chirat/config" "# plans_dir=docs/plans"
+if grep -q '^# *[a-z_.<>]*=.*[[:space:]]#' "$ws/.chirat/config"; then ko ".chirat/config: no comment after a value" "$(grep '^# *[a-z_.<>]*=.*[[:space:]]#' "$ws/.chirat/config")"; else ok ".chirat/config: no comment after a value"; fi
+cp "$ws/.chirat/config" "$tmp/config.orig"
+sed 's/^# review=on$/review=off/' "$tmp/config.orig" >"$ws/.chirat/config"
+eq "uncommenting review=off turns the review off" "ok   review: off" "$("$root/bin/chirat-watch" doctor "$ws" 2>&1 | grep '^ok   review:')"
+cp "$tmp/config.orig" "$ws/.chirat/config"
 has ".gitignore has .chirat/lock/" "$ws/.gitignore" ".chirat/lock/"
 has ".gitignore has .chirat/review/" "$ws/.gitignore" ".chirat/review/"
 exists "template ships docs/qa/diff2html.py" -f "$ws/docs/qa/diff2html.py"

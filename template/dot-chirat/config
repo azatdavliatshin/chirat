@@ -6,5 +6,7 @@
 # default_branch=main
 # default_branch.<repo>=<branch>
 # notify_open=claude://claude.ai/project/<uuid>
-# review=on                 # off: no automatic review after done (a prompt's review: wins)
-# review_model=             # reviewer's model when a prompt has no review_model: (empty: opus, fable for opus prompts)
+# Automatic review after done: set review=off to skip it (a prompt's review: wins).
+# review=on
+# Reviewer's model when a prompt has no review_model: (empty: opus, fable for opus prompts)
+# review_model=
