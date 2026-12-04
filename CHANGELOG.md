@@ -5,6 +5,8 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-04
+
 ### Added
 
 - Automatic review after `done`: once a run ends `done` on an existing
@@ -313,7 +315,8 @@ were internal.
   upgrade path from relay.
 - The default permission mode is `auto` instead of `acceptEdits`.
 
-[Unreleased]: https://github.com/azatdavliatshin/chirat/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/azatdavliatshin/chirat/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.4.0
 [0.3.3]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.3.3
 [0.3.2]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.3.2
 [0.3.1]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.3.1

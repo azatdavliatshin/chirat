@@ -52,6 +52,11 @@ with `review=off` in `.chirat/config` ([configuration](configuration.md#workspac
 **Known limitations.** The review has no time limit: a review that hangs
 holds the workspace's lock until you stop it (`chirat-watch stop --force`).
 A stop during the review leaves the prompt `done` with no `review_verdict:`.
+A stop that lands between the first notification and the start of the
+review releases the lock and writes no line to `.chirat/LATEST` for that run:
+the prompt is `done` and nothing is lost, only the line is missing. A review
+whose process group cannot be stopped is handled like a run in the same
+state: it ends `interrupted-alive` and the lock is kept.
 
 ## Permissions
 
@@ -90,7 +95,7 @@ belongs to something else, so it is not a remedy for a recycled id. Remove
   is already gone is named, not stopped; end it yourself.
 
 The next release moves stopping into the watcher itself, which removes all
-of these ([roadmap](roadmap.md#next--040-the-review-loop)).
+of these ([roadmap](roadmap.md#next)).
 
 ## Commit guard
 
@@ -126,7 +131,7 @@ does not see:
 - a `git add` (or `commit -a`, or a pathspec on the commit) in the *same*
   Bash call as the commit: the hook inspects the index when the call starts,
   so a file added and committed in one command is not seen; the two-call
-  form is. Fixed in the next release.
+  form is.
 
 `plugin/tests/guard-corpus.sh` runs every line of its corpus against a real
 shell and fails when the guard allows something harmful; documented gaps are
