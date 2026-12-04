@@ -94,8 +94,8 @@ belongs to something else, so it is not a remedy for a recycled id. Remove
 - `stop --force` stops the runs of the watcher it stops. A run whose watcher
   is already gone is named, not stopped; end it yourself.
 
-The next release moves stopping into the watcher itself, which removes all
-of these ([roadmap](roadmap.md#next)).
+The roadmap plans to move stopping into the watcher itself, which removes
+all of these ([roadmap](roadmap.md#next)).
 
 ## Commit guard
 
