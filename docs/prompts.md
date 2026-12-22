@@ -81,3 +81,26 @@ dependent prompt; it is then released by the `done` status alone (checked
 before the branch is looked at, so it also covers a squash-merged branch that
 still exists), with a warning on every check and on the run that it does not
 prove a merge.
+
+## Archive
+
+`chirat-prompt archive <ws>` moves closed prompts out of the queue, into
+`<plans_dir>/archive/` under the same name. Without file names it takes
+every prompt that is `done` and whose own branch is merged into the repo's
+default branch — the same proof `after:` uses, with the prompt's own
+`commit:` once the branch is deleted. A `done` prompt whose branch is not
+merged, a `blocked`, `failed` or `draft` one moves only when you name it:
+`chirat-prompt archive <ws> docs/plans/<topic>.prompt-N.md`. Refused,
+named or not: a `pending` or `running` prompt, the prompt a run or its review
+holds in `.chirat/lock`, a file outside `<plans_dir>` or with a name that
+does not match the pattern, and a name the archive already has. Run it with
+`--dry-run` first to see what would move and why the rest stays.
+
+The archive is history: nothing in it is deleted or overwritten, and a move
+is a plain `mv` of the unchanged file, logged in `.chirat/status.log`.
+`after:` still finds an archived prompt as the one that built a branch (a name
+in both places: the one in `<plans_dir>` counts), so archiving never
+releases or blocks a dependent prompt. Do not reuse a name that is in the
+archive; `chirat-prompt lint` warns about it. An archived prompt never runs,
+and `chirat-prompt set` refuses it; to un-archive one, move the file back to
+`<plans_dir>` by hand.

@@ -122,6 +122,9 @@ failed runs.
   questions / branch + last commit hash), or run `/chirat:handover`.
   `.chirat/runs/` holds the runner's raw output per run; those files
   are versioned here as the run log.
+- Closed prompts go to `docs/plans/archive/` with `chirat-prompt archive
+  <ws>`, after a merge or when `chirat-watch status` shows an `archive:`
+  line; nothing is deleted, and `after:` still finds them.
 - After merging a branch that touches `plugin/` in the chirat repo, run
   `claude plugin update chirat@chirat` (or uninstall and reinstall): the
   installed plugin is a cache snapshot, not a live link to the clone.

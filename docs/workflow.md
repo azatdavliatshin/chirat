@@ -79,6 +79,11 @@ that is all chirat does.
 6. Landing steps: after the merge, a status file lists what to run for the
    files the branch touched, from a `## Landing` section in the workspace
    `CLAUDE.md` ([configuration](configuration.md#status-files-and-landing-steps)).
+7. Now and then, after a merge or whenever `chirat-watch status` shows an
+   `archive:` line, run `chirat-prompt archive <ws>`: the merged `done`
+   prompts move to `docs/plans/archive/` and the queue shows only what is
+   alive. Nothing is deleted, and `after:` still finds them
+   ([prompts](prompts.md#archive)).
 
 ## What chirat automates, and what it does not
 

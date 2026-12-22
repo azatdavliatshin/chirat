@@ -48,6 +48,13 @@ survives, or the group cannot be inspected, that prompt and lock stay as they
 are and the log says `interrupted-alive`; the next start waits for that
 group. Run `chirat-watch status` to see the state.
 
+## From 0.4.x
+
+Nothing to do. `chirat-watch status` may show an `archive: N closed prompts`
+line right after the upgrade: those are `done` prompts whose branch is
+merged. Archiving them with `chirat-prompt archive <ws>` is optional; a
+workspace that never does behaves as before ([prompts](prompts.md#archive)).
+
 ## From 0.3.x
 
 0.4.0 reviews every `done` run automatically, existing workspaces included:

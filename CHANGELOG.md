@@ -5,6 +5,26 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+### Added
+
+- `chirat-prompt archive <ws> [--dry-run] [<file>…]` moves closed prompts to
+  `<plans_dir>/archive/`: without files every `done` prompt whose own branch
+  is merged, named files whatever their status except `pending`/`running`.
+  It never overwrites a file in the archive, refuses the prompt the lock
+  holds, commits nothing, and logs each move in `.chirat/status.log` as
+  `archived`.
+- `chirat-watch status` shows `archive: N closed prompts (chirat-prompt
+  archive <ws>)` after the `queue:` line when there is something to archive.
+- `chirat-prompt lint` warns on stderr about a prompt whose name also exists
+  in the archive.
+
+### Changed
+
+- `after:` on a deleted branch, and `after_mode: done`, find the prompt that
+  built the branch in `<plans_dir>/archive/` too; a name in both places: the
+  one in `<plans_dir>` counts.
+- `chirat-prompt set` and `unset` refuse a file in `<plans_dir>/archive/`.
+
 ## [0.4.0] — 2026-12-04
 
 ### Added

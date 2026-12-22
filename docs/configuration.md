@@ -41,7 +41,9 @@ text after a value is part of the value.
 | `review` | on | `off` turns the [automatic review](workflow.md#models-and-reviews) after `done` off for every prompt that has no `review:` key of its own; any other value means on |
 | `review_model` | empty | the reviewer's model for prompts without `review_model:`; empty means `opus`, or `fable` for a prompt whose `model:` is `opus` |
 
-The config is read per run; no restart is needed.
+The config is read per run; no restart is needed. The
+[archive](prompts.md#archive) of closed prompts is always
+`<plans_dir>/archive/`; there is no key for it.
 
 Whether a `done` run is reviewed: the prompt's `review:`, else `review=`
 here, else on; only `off` turns it off. The reviewer's model: the prompt's

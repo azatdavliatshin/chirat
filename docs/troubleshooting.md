@@ -60,6 +60,11 @@ running and holds the lock; `chirat-watch status` shows `lock: claude <pid>
 alive` on the finished prompt. It ends with the second notification. A
 review that hangs keeps the lock until `chirat-watch stop --force`.
 
+**`chirat-prompt set` says a prompt is archived.** The file is in
+`<plans_dir>/archive/`, which `set` and `unset` never change. Move it back to
+`<plans_dir>` first (`mv docs/plans/archive/<name> docs/plans/`); then it is
+an ordinary prompt again ([prompts](prompts.md#archive)).
+
 **A repository is still on the prompt's branch after a run.** A failed or
 dirty run does not switch back to the default branch. Look at
 `git -C repos/<repo> status`, then check out the default branch yourself once
