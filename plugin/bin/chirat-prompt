@@ -9,6 +9,8 @@
 #   chirat-prompt waiting <workspace>         list pending prompts held back by after:
 #   chirat-prompt check <workspace> <file>    exit 0 if <file>'s after: is satisfied
 #   chirat-prompt lint <workspace>            list pending/running files with a bad name
+#   chirat-prompt archive <workspace> [--dry-run] [<file>…]
+#                                             move closed prompts to <plans_dir>/archive/
 #   chirat-prompt default-branch <workspace> <repo>
 #                                             print the default branch of repos/<repo>
 #
@@ -16,7 +18,8 @@
 # <workspace>/.chirat/status.log (who called, so an unexpected flip can
 # be traced): <iso time> <tab> <file rel to workspace> <tab> <old> <tab> <new>
 # <tab> <pid> <tab> <ppid> <tab> <parent command> (basename; a shell script is named
-# by its script). Other keys are not logged.
+# by its script). Other keys are not logged. `set` and `unset` refuse a file
+# in <plans_dir>/archive/ (an archived prompt is history); `get` reads it.
 #
 # Portable to GNU and BSD userland: GNU flags first, BSD as fallback (GNU fails
 # on BSD flags; BSD flags do not fail on GNU).
@@ -41,14 +44,16 @@
 # matter says status pending or running but whose name does not match the
 # pattern (such a file is never picked up); exit 1 if any, else 0. Files
 # without front matter are ignored. A prompt whose `review_model:` equals its
-# `model:` gets a warning on stderr (the reviewer on the author's model); it
-# does not change the exit status.
+# `model:` gets a warning on stderr (the reviewer on the author's model), and
+# so does a file whose name also exists in <plans_dir>/archive/; neither
+# changes stdout or the exit status.
 #
 # Optional `after: <branch>`: the prompt is eligible only once <branch> is
 # merged into <default_branch> of <workspace>/repos/<repo>. While the branch
 # exists, `git merge-base --is-ancestor` decides. Once it is gone, only the
-# recorded result can: the prompt that built it — same `repo:` and `branch:`;
-# the last one in queue order when there are several — carries
+# recorded result can: the prompt that built it — same `repo:` and `branch:`,
+# in <plans_dir> or <plans_dir>/archive/ (a name in both: the one in
+# <plans_dir> counts); the last one in queue order when there are several — carries
 # `commit: <full sha>` (written when its run finished), and that commit must
 # be an ancestor of <default_branch>. Without a recorded commit the
 # dependency stays unmet (the reason says so); a branch no prompt ever built
@@ -57,6 +62,26 @@
 # prompts from before `commit:` existed: satisfied as soon as that prompt is
 # `done`, with a warning on stderr that this proves no merge; it is applied
 # before the branch is looked at. Any other value leaves the prompt unmet.
+#
+# `archive` moves closed prompts to <plans_dir>/archive/<same name> with a
+# plain `mv` (the directory is created on the first move); it stages and
+# commits nothing. Without files it moves every eligible prompt: name matches
+# the pattern, status `done`, and its own branch merged into <default_branch>
+# — the proof `after:` uses, with the prompt's own `commit:` once the branch
+# is gone. Named files (absolute, or relative to the workspace) move whatever
+# their status — a `done` prompt not merged, `blocked`, `failed`, `draft` —
+# except that these are refused, named or not: status `pending` or `running`;
+# the prompt named by <workspace>/.chirat/lock/prompt while the lock is held
+# (a run or its review will write to it; a lock with the sticky bit is
+# released); a file not directly in <plans_dir> or with a name that does not
+# match; a name that already exists in the archive — nothing there is ever
+# overwritten. Each move appends a line to .chirat/status.log as `set` does,
+# with the original path and <new> = `archived` (not a front-matter status:
+# the file is moved byte for byte). stdout: one line per file moved, as
+# `next` prints it; stderr: `<file> <tab> <reason>` for each refused or failed
+# file and, with --dry-run and no files, for each prompt that stays and is not
+# pending or running. --dry-run moves nothing and creates nothing. Exit 1 when
+# anything was refused or a move failed (the others still move), else 0.
 #
 # Optional <workspace>/.chirat/config (`key=value` lines, `#` comments, no
 # quotes): plans_dir (default docs/plans), default_branch (default main) and
@@ -72,7 +97,7 @@ unset CDPATH # `cd` must resolve against the working directory only, and print n
 export LC_ALL=C # byte-order suffix comparison and [a-z] without locale surprises
 
 usage() {
-  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 64
 }
 
@@ -181,9 +206,28 @@ log_status_change() {
   return 0
 }
 
+# archived_in <file>: print <plans_dir> when <file> sits in <plans_dir>/archive/
+# of a workspace, else return 1.
+archived_in() {
+  local dir ws
+  dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  [ "${dir##*/}" = archive ] || return 1
+  ws=$(find_ws "$dir") || return 1
+  chirat_config "$ws" plans_dir docs/plans 2>/dev/null
+}
+
+refuse_archived() {
+  local pd
+  if pd=$(archived_in "$1"); then
+    die "$1 is archived; move it back to $pd to change it"
+  fi
+  return 0
+}
+
 cmd_set() {
   local file=$1 key=$2 value=$3 tmp old=""
   [ -f "$file" ] || die "no such file: $file"
+  refuse_archived "$file"
   has_front_matter "$file" || die "no front matter: $file"
   case $value in *$'\n'*) die "value must be a single line" ;; esac
   [ "$key" = status ] && { old=$(cmd_get "$file" status 2>/dev/null) || old=""; }
@@ -214,6 +258,7 @@ cmd_set() {
 cmd_unset() {
   local file=$1 key=$2 tmp
   [ -f "$file" ] || die "no such file: $file"
+  refuse_archived "$file"
   has_front_matter "$file" || die "no front matter: $file"
   tmp=$(mktemp "${file}.XXXXXX")
   awk -v key="$key" '
@@ -260,14 +305,16 @@ parse_stem() {
 }
 
 # result_prompt <workspace> <plans_dir> <repo> <branch> <except>: the prompt
-# that built <branch> in <repo> — same `repo:` and `branch:`, not <except>; the
+# that built <branch> in <repo> — same `repo:` and `branch:`, not <except>, in
+# <plans_dir> or its archive (a name in both: the one in <plans_dir>); the
 # last in queue order (N, then suffix, as `next` orders) when there are
 # several — or nothing.
 result_prompt() {
   local ws=$1 pd=$2 repo=$3 br=$4 skip=$5 p best="" best_n="" best_s="" n suf
-  for p in "$ws/$pd"/*.prompt-*.md; do
+  for p in "$ws/$pd"/*.prompt-*.md "$ws/$pd"/archive/*.prompt-*.md; do
     [ -f "$p" ] || continue
     [ "$p" != "$skip" ] || continue
+    case $p in "$ws/$pd"/archive/*) [ ! -f "$ws/$pd/${p##*/}" ] || continue ;; esac
     parse_stem "$p" || continue
     [ "$(cmd_get "$p" branch 2>/dev/null)" = "$br" ] || continue
     [ "$(cmd_get "$p" repo 2>/dev/null)" = "$repo" ] || continue
@@ -280,11 +327,37 @@ result_prompt() {
   return 0
 }
 
+# branch_unmet <clone> <repo> <default_branch> <branch>: while <branch> exists,
+# print why it is not merged into <default_branch> and return 1, or return 0;
+# once it is gone, return 2 silently (only a recorded commit can tell).
+branch_unmet() {
+  local r=$1 repo=$2 db=$3 br=$4
+  git -C "$r" rev-parse --verify -q "refs/heads/$db" >/dev/null || { echo "branch $db not found in repos/$repo"; return 1; }
+  git -C "$r" rev-parse --verify -q "refs/heads/$br" >/dev/null || return 2
+  git -C "$r" merge-base --is-ancestor "refs/heads/$br" "refs/heads/$db" && return 0
+  echo "branch $br is not merged into $db"
+  return 1
+}
+
+# commit_unmet <clone> <repo> <default_branch> <branch> <commit>: for a <branch>
+# that is gone, print why its result <commit> (not empty) proves no merge into
+# <default_branch> and return 1; 0 when it is an ancestor.
+commit_unmet() {
+  local r=$1 repo=$2 db=$3 br=$4 commit=$5
+  if ! git -C "$r" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    echo "branch $br is gone and its result commit $commit is not in repos/$repo"
+    return 1
+  fi
+  git -C "$r" merge-base --is-ancestor "$commit" "refs/heads/$db" && return 0
+  echo "branch $br is gone and its result commit ${commit:0:7} is not merged into $db"
+  return 1
+}
+
 # after_unmet <workspace> <file>: print why <file>'s after: is not satisfied
 # and return 1; return 0 (silent on stdout) when there is no after: or it is
 # satisfied. Rules in the header.
 after_unmet() {
-  local ws=$1 f=$2 after repo r p db pd mode commit
+  local ws=$1 f=$2 after repo r p db pd mode commit rc
   pd=$(chirat_config "$ws" plans_dir docs/plans 2>/dev/null)
   after=$(cmd_get "$f" after 2>/dev/null) || return 0
   [ -n "$after" ] || return 0
@@ -310,12 +383,9 @@ after_unmet() {
     echo "branch $after: no done prompt with repo: $repo and branch: $after (after_mode: done)"
     return 1
   fi
-  git -C "$r" rev-parse --verify -q "refs/heads/$db" >/dev/null || { echo "branch $db not found in repos/$repo"; return 1; }
-  if git -C "$r" rev-parse --verify -q "refs/heads/$after" >/dev/null; then
-    git -C "$r" merge-base --is-ancestor "refs/heads/$after" "refs/heads/$db" && return 0
-    echo "branch $after is not merged into $db"
-    return 1
-  fi
+  rc=0
+  branch_unmet "$r" "$repo" "$db" "$after" || rc=$?
+  [ "$rc" = 2 ] || return "$rc"
   # Branch is gone: only the recorded result commit can prove the merge.
   p=$(result_prompt "$ws" "$pd" "$repo" "$after" "$f")
   commit=""
@@ -325,13 +395,122 @@ after_unmet() {
     [ -n "$p" ] || echo "chirat-prompt: warning: ${f#"$ws"/}: after: branch $after does not exist in repos/$repo and no prompt built it (never created?)" >&2
     return 1
   fi
-  if ! git -C "$r" cat-file -e "$commit^{commit}" 2>/dev/null; then
-    echo "branch $after is gone and its result commit $commit is not in repos/$repo"
+  commit_unmet "$r" "$repo" "$db" "$after" "$commit"
+}
+
+# archive_unmet <workspace> <file>: print why <file> is not eligible for the
+# archive and return 1; 0 when it is `done` and its own branch is merged.
+archive_unmet() {
+  local ws=$1 f=$2 st repo br r db commit rc
+  st=$(cmd_get "$f" status 2>/dev/null) || st=""
+  [ "$st" = "done" ] || { echo "status ${st:-(none)}, not done"; return 1; }
+  repo=$(cmd_get "$f" repo 2>/dev/null) || repo=""
+  r=$ws/repos/$repo
+  if [ -z "$repo" ] || ! git -C "$r" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "repos/$repo is not a git repository"
     return 1
   fi
-  git -C "$r" merge-base --is-ancestor "$commit" "refs/heads/$db" && return 0
-  echo "branch $after is gone and its result commit ${commit:0:7} is not merged into $db"
-  return 1
+  br=$(cmd_get "$f" branch 2>/dev/null) || br=""
+  [ -n "$br" ] || { echo "no branch:"; return 1; }
+  db=$(default_branch "$ws" "$repo" 2>/dev/null)
+  rc=0
+  branch_unmet "$r" "$repo" "$db" "$br" || rc=$?
+  [ "$rc" = 2 ] || return "$rc"
+  commit=$(cmd_get "$f" commit 2>/dev/null) || commit=""
+  [ -n "$commit" ] || { echo "branch $br is gone and no commit: is recorded"; return 1; }
+  commit_unmet "$r" "$repo" "$db" "$br" "$commit"
+}
+
+# lock_held <dir>: the lock is there and not marked as released (the same
+# function lives in bin/chirat-watch)
+lock_held() { [ -d "$1" ] && [ ! -k "$1" ]; }
+
+# archive_move <workspace> <plans_dir> <file> <status> <dry> <lock prompt>:
+# move <plans_dir>/<name of file> into the archive (or, <dry> = 1, say it
+# would); refuse the prompt the lock names and a name the archive has.
+archive_move() {
+  local ws=$1 pd=$2 name=${3##*/} st=$4 dry=$5 lk=$6 f dest
+  f=$ws/$pd/$name
+  dest=$ws/$pd/archive/$name
+  if [ -n "$lk" ] && [ "$lk" = "$pd/$name" ]; then
+    printf '%s	held by .chirat/lock (a run or its review is using it)
+' "$f" >&2
+    return 1
+  fi
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    printf '%s	%s/archive/%s already exists; nothing in the archive is overwritten
+' "$f" "$pd" "$name" >&2
+    return 1
+  fi
+  if [ "$dry" = 0 ]; then
+    if ! { mkdir -p "$ws/$pd/archive" && mv "$f" "$dest"; }; then
+      printf '%s	move to %s/archive/ failed
+' "$f" "$pd" >&2
+      return 1
+    fi
+    log_status_change "$f" "$st" archived
+  fi
+  printf '%s
+' "$f"
+}
+
+# cmd_archive <workspace> [--dry-run] [<file>…]: rules in the header.
+cmd_archive() {
+  local ws=$1 dry=0 pd pdir f st reason dir lk="" bad=0
+  local -a files=() seen=()
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --dry-run) dry=1 ;;
+      -*) usage ;;
+      *) files+=("$(abs_path "$ws" "$1")") ;;
+    esac
+    shift
+  done
+  pd=$(chirat_config "$ws" plans_dir docs/plans)
+  [ -d "$ws/$pd" ] || die "no $pd in workspace: $ws"
+  pdir=$(cd "$ws/$pd" && pwd -P)
+  if lock_held "$ws/.chirat/lock"; then lk=$(cat "$ws/.chirat/lock/prompt" 2>/dev/null) || lk=""; fi
+  if [ ${#files[@]} -eq 0 ]; then
+    for f in "$ws/$pd"/*.prompt-*.md; do
+      [ -f "$f" ] || continue
+      parse_stem "$f" || continue
+      st=$(cmd_get "$f" status 2>/dev/null) || st=""
+      case $st in pending | running) continue ;; esac
+      if ! reason=$(archive_unmet "$ws" "$f"); then
+        [ "$dry" = 0 ] || printf '%s	%s
+' "$f" "$reason" >&2
+        continue
+      fi
+      archive_move "$ws" "$pd" "$f" "$st" "$dry" "$lk" || bad=1
+    done
+    exit "$bad"
+  fi
+  for f in "${files[@]}"; do
+    reason=""
+    dir=$(cd "$(dirname "$f")" 2>/dev/null && pwd -P) || dir=""
+    if [ ! -f "$f" ]; then
+      reason="no such file"
+    elif [ "$dir" != "$pdir" ]; then
+      reason="not directly in $pd"
+    elif ! parse_stem "$f"; then
+      reason="name does not match <topic>.prompt-<N><suffix>.md"
+    fi
+    if [ -z "$reason" ]; then
+      in_list "${f##*/}" ${seen[@]+"${seen[@]}"} && continue
+      seen+=("${f##*/}")
+      st=$(cmd_get "$f" status 2>/dev/null) || st=""
+      case $st in pending | running) reason="status $st, never archived" ;; esac
+    fi
+    if [ -n "$reason" ]; then
+      printf '%s	%s
+' "$f" "$reason" >&2
+      bad=1
+      continue
+    fi
+    archive_move "$ws" "$pd" "$f" "$st" "$dry" "$lk" || bad=1
+  done
+  exit "$bad"
 }
 
 cmd_check() {
@@ -364,6 +543,9 @@ cmd_lint() {
     rm=$(cmd_get "$f" review_model 2>/dev/null) || rm=""
     if [ -n "$rm" ] && [ "$rm" = "$(cmd_get "$f" model 2>/dev/null || true)" ]; then
       echo "chirat-prompt: warning: ${f#"$ws"/}: review_model: $rm equals model: — reviewer on the author's model" >&2
+    fi
+    if [ -e "$ws/$pd/archive/${f##*/}" ]; then
+      echo "chirat-prompt: warning: ${f#"$ws"/}: the name also exists in $pd/archive/ — do not reuse an archived name" >&2
     fi
     parse_stem "$f" && continue
     status=$(cmd_get "$f" status 2>/dev/null) || continue
@@ -423,6 +605,7 @@ case $1 in
   waiting) [ $# -eq 2 ] || usage; cmd_waiting "$2" ;;
   check) [ $# -eq 3 ] || usage; cmd_check "$2" "$3" ;;
   lint) [ $# -eq 2 ] || usage; cmd_lint "$2" ;;
+  archive) [ $# -ge 2 ] || usage; shift; cmd_archive "$@" ;;
   default-branch) [ $# -eq 3 ] || usage; default_branch "$2" "$3" ;;
   -h | --help) usage ;;
   *) usage ;;

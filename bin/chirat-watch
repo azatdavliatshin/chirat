@@ -102,9 +102,11 @@
 #                 not a symlink, hints at PATH if dir is not on it, ends with
 #                 the next command to run
 #   status [ws…]  read-only report: watcher, tmux session, log, and per
-#                 workspace the queue, the lock, the last run and a `next:`
-#                 line (what the human does next); exit 1 when anything is
-#                 STALE. A bare name (`aat`) matches `*/aat`
+#                 workspace the queue, an `archive:` line when closed
+#                 prompts can be archived (`chirat-prompt archive --dry-run`
+#                 decides), the lock, the last run and a `next:` line (what
+#                 the human does next); exit 1 when anything is STALE. A bare
+#                 name (`aat`) matches `*/aat`
 #   recover [--dry-run] [ws…]
 #                 the stale-lock recovery below, on demand; --dry-run only
 #                 prints what would be done; refuses a workspace whose lock
@@ -1936,6 +1938,12 @@ status_ws() {
     line="$line$([ "$st" = pending ] || printf ,) $n $st${name:+ ($name)}"
   done
   echo "$line"
+  # The done-and-merged check lives in chirat-prompt; only its lines are counted.
+  n=$("$chirat_prompt" archive "$ws" --dry-run 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$n" != 0 ]; then
+    [ "$n" = 1 ] && line="1 closed prompt" || line="$n closed prompts"
+    echo "  archive: $line (chirat-prompt archive $ws)"
+  fi
   echo "  notify: CHIRAT_NOTIFY=${CHIRAT_NOTIFY:-1} CHIRAT_NOTIFY_OPEN=${CHIRAT_NOTIFY_OPEN:-0} notify_open=$(chirat_config "$ws" notify_open "") (this shell's environment)"
 
   lock_classify "$ws"
