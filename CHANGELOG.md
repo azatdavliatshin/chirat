@@ -25,6 +25,12 @@ All notable changes are listed here, in the
   one in `<plans_dir>` counts.
 - `chirat-prompt set` and `unset` refuse a file in `<plans_dir>/archive/`.
 
+### Fixed
+
+- `chirat-watch doctor` could report an installed plugin as missing, or miss
+  a `FAIL` line in its exit status, when a pipe closed early (`grep -q` in a
+  pipeline under `pipefail`).
+
 ## [0.4.0] — 2026-12-04
 
 ### Added

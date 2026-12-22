@@ -107,12 +107,12 @@ eq ".gitignore content" "$(printf 'repos/\n.claude/\n.DS_Store\n.chirat/lock/\n.
 mkdir -p "$ws/repos/x"
 echo "y" >"$ws/repos/x/file"
 touch "$ws/.DS_Store"
-if git -C "$ws" status --porcelain --ignored | grep -q '^!! repos/'; then
+if grep -q '^!! repos/' <<<"$(git -C "$ws" status --porcelain --ignored)"; then
   ok "repos/ is ignored by the workspace repo"
 else
   ko "repos/ is ignored by the workspace repo" "$(git -C "$ws" status --porcelain --ignored)"
 fi
-if git -C "$ws" status --porcelain | grep -q 'DS_Store'; then
+if grep -q 'DS_Store' <<<"$(git -C "$ws" status --porcelain)"; then
   ko ".DS_Store is ignored by the workspace repo"
 else
   ok ".DS_Store is ignored by the workspace repo"
@@ -128,7 +128,7 @@ has ".gitignore has .chirat/lock/" "$ws/.gitignore" ".chirat/lock/"
 has ".gitignore has .chirat/review/" "$ws/.gitignore" ".chirat/review/"
 exists "template ships docs/qa/diff2html.py" -f "$ws/docs/qa/diff2html.py"
 absent "dot-chirat is renamed" "$ws/dot-chirat"
-if git -C "$ws" status --porcelain --ignored | grep -q '^!! .claude/'; then
+if grep -q '^!! .claude/' <<<"$(git -C "$ws" status --porcelain --ignored)"; then
   ok ".claude/ is ignored by the workspace repo"
 else
   ko ".claude/ is ignored by the workspace repo" "$(git -C "$ws" status --porcelain --ignored)"

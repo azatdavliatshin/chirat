@@ -441,7 +441,7 @@ die_mid_run() {
   wait "$wpid" 2>/dev/null
   gone "$rpid"
   gone "$cpid"
-  for _ in $(seq 1 50); do ps -o pgid= -A 2>/dev/null | tr -d ' ' | grep -qx "$cpid" || break; sleep 0.1; done
+  for _ in $(seq 1 50); do grep -qx "$cpid" <<<"$(ps -o pgid= -A 2>/dev/null | tr -d ' ')" || break; sleep 0.1; done
 }
 
 prompt demo.prompt-20.md sonnet pending
@@ -651,7 +651,7 @@ EOF
   has "dead leader, live child: pass skips it as in progress" "$tmp/stderr" "in progress, lock held by claude $gl"
   eq "dead leader, live child: prompt untouched" running "$("$rp" get "$pf" status)"
   kill -9 -- "-$gl" 2>/dev/null
-  for _ in $(seq 1 50); do ps -o pgid= -A 2>/dev/null | tr -d ' ' | grep -qx "$gl" || break; sleep 0.1; done
+  for _ in $(seq 1 50); do grep -qx "$gl" <<<"$(ps -o pgid= -A 2>/dev/null | tr -d ' ')" || break; sleep 0.1; done
   "$watch" status >"$tmp/st.out" 2>&1
   eq "group gone: status is stale" 1 $?
   has "group gone: says claude dead" "$tmp/st.out" "STALE: claude $gl dead"
@@ -1962,7 +1962,7 @@ has "doctor ws: sshCommand origin FAIL" "$tmp/dd.out" "core.sshCommand in $dws c
 git config -f "$dws/.gitconfig" --unset core.sshCommand
 dinclude "$dws/" "$dws/.gitconfig"
 dd "$dws"
-if grep 'identity' "$tmp/dd.out" | grep -qi 'ssh'; then ko "doctor ws: no ssh text without core.sshCommand"; else ok "doctor ws: no ssh text without core.sshCommand"; fi
+if grep -qi 'ssh' <<<"$(grep 'identity' "$tmp/dd.out")"; then ko "doctor ws: no ssh text without core.sshCommand"; else ok "doctor ws: no ssh text without core.sshCommand"; fi
 
 # the first clone is checked as well: a repo-local identity beats the include
 git -C "$dws/repos/app" config user.email local@example.com
@@ -2758,7 +2758,7 @@ rpid=$(cat "$(plock z1)/runner.pid") cpid=$(cat "$(plock z1)/claude.pid")
 kill -9 "$rpid"
 kill -9 -- "-$cpid"
 gone "$rpid"
-for _ in $(seq 1 50); do ps -o pgid= -A 2>/dev/null | tr -d ' ' | grep -qx "$cpid" || break; sleep 0.1; done
+for _ in $(seq 1 50); do grep -qx "$cpid" <<<"$(ps -o pgid= -A 2>/dev/null | tr -d ' ')" || break; sleep 0.1; done
 until_true 100 grep -q "	recovered	" "$log"
 has "T12: the next pass logs recovered" "$log" "	recovered	"
 has "T12: stderr says which claude" "$tmp/stderr" "recovered stale lock (claude $cpid dead)"
@@ -3230,7 +3230,7 @@ sleep 0.3
 kill -TERM "$wpid"
 wait "$wpid"
 eq "R3: watcher exits 130" 130 $?
-if git -C "$rv" show --name-only --format= HEAD | grep -qx "docs/status/$today-demo.prompt-30.review.md"; then ok "R3: the stop's commit holds the review file"; else ko "R3: the stop's commit holds the review file" "$(git -C "$rv" show --name-only --format= HEAD)"; fi
+if grep -qx "docs/status/$today-demo.prompt-30.review.md" <<<"$(git -C "$rv" show --name-only --format= HEAD)"; then ok "R3: the stop's commit holds the review file"; else ko "R3: the stop's commit holds the review file" "$(git -C "$rv" show --name-only --format= HEAD)"; fi
 eq "R3: no review_verdict" "" "$(rvv "$f")"
 eq "R3: no review file left uncommitted" "" "$(git -C "$rv" status --short -- "docs/status/$today-demo.prompt-30.review.md")"
 git -C "$rv/repos/demo" merge -q --no-edit feat/r30

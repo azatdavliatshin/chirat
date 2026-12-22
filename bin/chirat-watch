@@ -2607,7 +2607,7 @@ cmd_doctor() {
     if wait_gone "$cpid" 60; then
       wait "$cpid"; rc=$?
     else
-      kill -KILL "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; rc=timeout
+      kill -KILL "$cpid" 2>/dev/null; wait "$cpid" 2>/dev/null; rc="timeout"
     fi
     if [ "$rc" = 0 ]; then ok "claude -p: answered"
     elif [ "$rc" = timeout ]; then fail "claude -p: no answer within 60 s"
@@ -2617,7 +2617,7 @@ cmd_doctor() {
 
   # 3: plugin
   if [ -n "$cl" ]; then
-    if claude plugin list 2>&1 | grep -q chirat; then ok "plugin: chirat installed"
+    if grep -q chirat <<<"$(claude plugin list 2>&1)"; then ok "plugin: chirat installed"
     else fail "plugin: chirat not in \`claude plugin list\`: claude plugin marketplace add $root && claude plugin install chirat@chirat"; fi
   fi
 
@@ -2758,7 +2758,7 @@ cmd_doctor() {
       out=$(doctor_workspace "$(real_path "$ws")")
       fails=$(printf '%s\n' "$out" | sed -n 's/^FAIL \([A-Za-z_]*\):.*/\1 FAIL/p' | paste -sd, - | sed 's/,/, /g')
       echo "${ws##*/}: ${fails:-ok}"
-      if printf '%s\n' "$out" | grep -q '^FAIL'; then bad=1; fi
+      if grep -q '^FAIL' <<<"$out"; then bad=1; fi
     done < <(workspaces)
   fi
   return "$bad"
