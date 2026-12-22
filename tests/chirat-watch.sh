@@ -3400,6 +3400,51 @@ r1=$("$rp" get "$par/rv1/docs/plans/demo.prompt-1.md" review_verdict)
 eq "R10: rv1's first prompt got its verdict" merge-ready "$r1"
 unset CHIRAT_NOTIFY
 
+# --- archive: line in status, nothing for lint (AR1–AR2) -----------------------
+
+aw=$tmp/arch
+mkdir -p "$aw"/docs/{plans,status} "$aw"/repos
+git init -q -b main "$aw/repos/demo"
+git -C "$aw/repos/demo" commit -q --allow-empty -m init
+git -C "$aw/repos/demo" branch feat/m1
+git -C "$aw/repos/demo" branch feat/m2
+git -C "$aw/repos/demo" checkout -q -b feat/open
+git -C "$aw/repos/demo" commit -q --allow-empty -m open
+git -C "$aw/repos/demo" checkout -q main
+arp() { # arp <name> <status> <branch>
+  printf -- '---\nmodel: sonnet\nstatus: %s\nrepo: demo\nbranch: %s\n---\n# %s\n' "$2" "$3" "$1" >"$aw/docs/plans/$1"
+}
+mkdir -p "$tmp/cfgar/chirat"
+printf '%s\n' "$aw" >"$tmp/cfgar/chirat/workspaces"
+star() { XDG_CONFIG_HOME=$tmp/cfgar "$watch" status arch >"$tmp/st.out" 2>"$tmp/st.err"; return $?; }
+
+# AR1 the archive: line counts the dry run's stdout lines only
+arp demo.prompt-1.md "done" feat/open
+star
+ar_rc=$?
+eq "AR1: no eligible prompt → no archive: line" 0 "$(grep -c '^  archive:' "$tmp/st.out")"
+eq "AR1: the dry run's reasons stay out of the output" 0 "$(grep -c 'not merged' "$tmp/st.out" "$tmp/st.err" | awk -F: '{ s += $NF } END { print s }')"
+arp demo.prompt-2.md "done" feat/m1
+star
+eq "AR1: the exit status does not change" "$ar_rc" "$?"
+has "AR1: one eligible prompt" "$tmp/st.out" "  archive: 1 closed prompt (chirat-prompt archive $aw)"
+eq "AR1: placed right after the queue: line" "  archive:" "$(grep -A1 '^  queue:' "$tmp/st.out" | sed -n 2p | cut -c1-10)"
+arp demo.prompt-3.md "done" feat/m2
+star
+has "AR1: two eligible prompts" "$tmp/st.out" "  archive: 2 closed prompts (chirat-prompt archive $aw)"
+if [ -e "$aw/docs/plans/archive" ]; then ko "AR1: status creates no archive/"; else ok "AR1: status creates no archive/"; fi
+"$rp" archive "$aw" >/dev/null
+star
+eq "AR1: after archiving, no archive: line" 0 "$(grep -c '^  archive:' "$tmp/st.out")"
+
+# AR2 a name in both places: lint warns on stderr, the watcher logs no misnamed line
+cp "$aw/docs/plans/archive/demo.prompt-2.md" "$aw/docs/plans/demo.prompt-2.md"
+"$rp" set "$aw/docs/plans/demo.prompt-2.md" status blocked
+ar_lines=$(wc -l <"$log" 2>/dev/null | tr -d ' ')
+XDG_CONFIG_HOME=$tmp/cfgar "$watch" --once >/dev/null 2>"$tmp/stderr"
+eq_log "AR2: no misnamed line in watch.log" 0 "$(awk -F'\t' '$2 == "misnamed" && $3 == w' w="$aw" "$log" | wc -l | tr -d ' ')"
+eq "AR2: the pass logged no line at all" "${ar_lines:-0}" "$(wc -l <"$log" 2>/dev/null | tr -d ' ')"
+
 # --- summary -------------------------------------------------------------
 
 echo

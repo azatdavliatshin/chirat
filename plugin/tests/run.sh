@@ -530,6 +530,201 @@ echo "t" >"$wsrepo/.chirat/LATEST"
 git -C "$wsrepo" add .chirat/LATEST
 eq "guard allows .chirat/LATEST in a workspace repo" 0 "$(hook "$wsrepo" "git commit -m test")"
 
+# --- chirat-prompt archive ---------------------------------------------------
+
+xws=$tmp/xws
+xpd=$xws/docs/plans
+mkdir -p "$xpd" "$xws"/repos
+xr=$xws/repos/demo
+git init -q -b main "$xr"
+git -C "$xr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+x_init=$(git -C "$xr" rev-parse main)
+git -C "$xr" branch m1
+git -C "$xr" checkout -q -b u1
+git -C "$xr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m open
+x_open=$(git -C "$xr" rev-parse u1)
+git -C "$xr" checkout -q main
+xp() { # xp <name> <status> <branch> [<commit>]
+  printf -- '---\nmodel: sonnet\nstatus: %s\nrepo: demo\nbranch: %s\n%s---\n# %s\n' \
+    "$2" "$3" "${4:+commit: $4
+}" "$1" >"$xpd/$1"
+}
+xp d.prompt-1.md "done" m1
+xp d.prompt-2.md "done" u1
+xp d.prompt-3.md "done" gone-in "$x_init"
+xp d.prompt-4.md "done" gone-none
+xp d.prompt-5.md "done" gone-out "$x_open"
+xp p.prompt-6.md pending m1
+xp b.prompt-7.md blocked m1
+echo "notes" >"$xpd/notes.md"
+cp "$xpd/d.prompt-1.md" "$tmp/d1.copy"
+cp "$xpd/d.prompt-3.md" "$tmp/d3.copy"
+xlog=$xws/.chirat/status.log
+xls() { (cd "$xpd" && find . | LC_ALL=C sort); }
+
+# A3: --dry-run changes nothing, lists exactly the eligible files, reasons on stderr.
+ls_before=$(xls)
+out=$("$rp" archive "$xws" --dry-run 2>"$tmp/x.err"); rc=$?
+eq "A3 dry-run: exit 0" 0 "$rc"
+eq "A3 dry-run: stdout is exactly the eligible files" "$xpd/d.prompt-1.md
+$xpd/d.prompt-3.md" "$out"
+eq "A3 dry-run: the plans directory is unchanged" "$ls_before" "$(xls)"
+if [ -e "$xpd/archive" ]; then ko "A3 dry-run: no archive/ appears"; else ok "A3 dry-run: no archive/ appears"; fi
+eq "A3 dry-run: a reason on stderr for every prompt that stays and is not pending or running" \
+  "$xpd/b.prompt-7.md	status blocked, not done
+$xpd/d.prompt-2.md	branch u1 is not merged into main
+$xpd/d.prompt-4.md	branch gone-none is gone and no commit: is recorded
+$xpd/d.prompt-5.md	branch gone-out is gone and its result commit ${x_open:0:7} is not merged into main" "$(cat "$tmp/x.err")"
+eq "A3 dry-run: no status.log" "" "$(cat "$xlog" 2>/dev/null)"
+eq "A3 dry-run with files: lists the named file, moves nothing" "$xpd/b.prompt-7.md" "$("$rp" archive "$xws" --dry-run docs/plans/b.prompt-7.md 2>/dev/null)"
+eq "A3 dry-run with files: the plans directory is unchanged" "$ls_before" "$(xls)"
+
+# A1: eligible prompts move, the others stay; a second run moves nothing.
+out=$("$rp" archive "$xws" 2>"$tmp/x.err"); rc=$?
+eq "A1 archive: exit 0" 0 "$rc"
+eq "A1 archive: stdout names the moved files by their old path" "$xpd/d.prompt-1.md
+$xpd/d.prompt-3.md" "$out"
+eq "A1 archive: without --dry-run, nothing on stderr" "" "$(cat "$tmp/x.err")"
+eq "A1 archive: done + merged and branch gone + commit in main moved" "./d.prompt-1.md ./d.prompt-3.md" \
+  "$(cd "$xpd/archive" && find . -type f | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+for f in d.prompt-2.md d.prompt-4.md d.prompt-5.md p.prompt-6.md b.prompt-7.md notes.md; do
+  if [ -f "$xpd/$f" ]; then ok "A1 archive: $f stays"; else ko "A1 archive: $f stays"; fi
+done
+if cmp -s "$tmp/d1.copy" "$xpd/archive/d.prompt-1.md" && cmp -s "$tmp/d3.copy" "$xpd/archive/d.prompt-3.md"; then
+  ok "A1 archive: moved files are byte for byte the same"
+else
+  ko "A1 archive: moved files are byte for byte the same"
+fi
+out=$("$rp" archive "$xws" 2>/dev/null); rc=$?
+eq "A1 archive: a second run moves nothing" "" "$out"
+eq "A1 archive: a second run exits 0" 0 "$rc"
+
+# A5: one seven-column line per move.
+eq "A5 log: one line per move" 2 "$(wc -l <"$xlog" | tr -d ' ')"
+eq "A5 log: seven columns" "7 7" "$(awk -F'\t' '{ printf "%s%s", sep, NF; sep = " " }' "$xlog")"
+eq "A5 log: path, old status, archived" "docs/plans/d.prompt-1.md done archived
+docs/plans/d.prompt-3.md done archived" "$(cut -f2-4 "$xlog" | tr '\t' ' ')"
+
+# A2: named prompts move whatever their status; pending, running and bad paths are refused.
+xp f.prompt-8.md failed m1
+xp r.prompt-9.md draft m1
+out=$("$rp" archive "$xws" docs/plans/d.prompt-2.md "$xpd/b.prompt-7.md" ./docs/plans/f.prompt-8.md docs/plans/r.prompt-9.md 2>"$tmp/x.err"); rc=$?
+eq "A2 by name: exit 0" 0 "$rc"
+eq "A2 by name: done unmerged, blocked, failed and draft move" "$xpd/d.prompt-2.md
+$xpd/b.prompt-7.md
+$xpd/f.prompt-8.md
+$xpd/r.prompt-9.md" "$out"
+eq "A2 by name: nothing on stderr" "" "$(cat "$tmp/x.err")"
+for f in d.prompt-2.md b.prompt-7.md f.prompt-8.md r.prompt-9.md; do
+  if [ -f "$xpd/archive/$f" ] && [ ! -e "$xpd/$f" ]; then ok "A2 by name: $f is in the archive"; else ko "A2 by name: $f is in the archive"; fi
+done
+eq "A2 by name: logged with the old status" "docs/plans/r.prompt-9.md draft archived" "$(tail -n 1 "$xlog" | cut -f2-4 | tr '\t' ' ')"
+xp q.prompt-10.md running m1
+mkdir -p "$tmp/xloose"
+xp x.prompt-1.md "done" m1
+mv "$xpd/x.prompt-1.md" "$tmp/xloose/"
+lines_before=$(wc -l <"$xlog" | tr -d ' ')
+out=$("$rp" archive "$xws" docs/plans/p.prompt-6.md docs/plans/q.prompt-10.md "$tmp/xloose/x.prompt-1.md" docs/plans/notes.md docs/plans/archive/d.prompt-1.md docs/plans/none.prompt-1.md 2>"$tmp/x.err"); rc=$?
+eq "A2 refused: exit 1" 1 "$rc"
+eq "A2 refused: nothing on stdout" "" "$out"
+eq "A2 refused: one reason per file on stderr" "$xws/docs/plans/p.prompt-6.md	status pending, never archived
+$xws/docs/plans/q.prompt-10.md	status running, never archived
+$tmp/xloose/x.prompt-1.md	not directly in docs/plans
+$xws/docs/plans/notes.md	name does not match <topic>.prompt-<N><suffix>.md
+$xws/docs/plans/archive/d.prompt-1.md	not directly in docs/plans
+$xws/docs/plans/none.prompt-1.md	no such file" "$(cat "$tmp/x.err")"
+if [ -f "$xpd/p.prompt-6.md" ] && [ -f "$xpd/q.prompt-10.md" ] && [ -f "$tmp/xloose/x.prompt-1.md" ] && [ -f "$xpd/notes.md" ] && [ -f "$xpd/archive/d.prompt-1.md" ]; then
+  ok "A2 refused: every file stays where it was"
+else
+  ko "A2 refused: every file stays where it was"
+fi
+eq "A2 refused: no log line" "$lines_before" "$(wc -l <"$xlog" | tr -d ' ')"
+eq "A2 refused: --dry-run refuses the same way" 1 "$("$rp" archive "$xws" --dry-run docs/plans/p.prompt-6.md >/dev/null 2>&1; echo $?)"
+eq "A2 usage: an unknown flag" 64 "$("$rp" archive "$xws" --force >/dev/null 2>&1; echo $?)"
+eq "A2 usage: no workspace" 64 "$("$rp" archive >/dev/null 2>&1; echo $?)"
+
+# A4: nothing in the archive is ever overwritten.
+xp c.prompt-11.md "done" m1
+xp d.prompt-12.md "done" m1
+printf 'older d.prompt-12\n' >"$xpd/archive/d.prompt-12.md"
+cp "$xpd/d.prompt-12.md" "$tmp/d12.copy"
+out=$("$rp" archive "$xws" 2>"$tmp/x.err"); rc=$?
+eq "A4 no overwrite: exit 1" 1 "$rc"
+eq "A4 no overwrite: the other eligible prompt still moves" "$xpd/c.prompt-11.md" "$out"
+eq "A4 no overwrite: the reason" "$xpd/d.prompt-12.md	docs/plans/archive/d.prompt-12.md already exists; nothing in the archive is overwritten" "$(cat "$tmp/x.err")"
+if cmp -s "$tmp/d12.copy" "$xpd/d.prompt-12.md" && [ "$(cat "$xpd/archive/d.prompt-12.md")" = "older d.prompt-12" ]; then
+  ok "A4 no overwrite: both files unchanged"
+else
+  ko "A4 no overwrite: both files unchanged"
+fi
+eq "A4 no overwrite: by name too" 1 "$("$rp" archive "$xws" docs/plans/d.prompt-12.md >/dev/null 2>&1; echo $?)"
+eq "A4 no overwrite: the dry run says so too" 1 "$("$rp" archive "$xws" --dry-run >/dev/null 2>&1; echo $?)"
+rm -f "$xpd/d.prompt-12.md" "$xpd/archive/d.prompt-12.md"
+
+# A5: a move that fails leaves no line.
+fws=$tmp/fws
+mkdir -p "$fws/docs/plans"
+git clone -q "$xr" "$fws/repos/demo"
+git -C "$fws/repos/demo" branch -q m1 origin/m1
+printf 'a file, not a directory\n' >"$fws/docs/plans/archive"
+printf -- '---\nstatus: done\nrepo: demo\nbranch: m1\n---\n' >"$fws/docs/plans/e.prompt-1.md"
+out=$("$rp" archive "$fws" 2>"$tmp/x.err"); rc=$?
+eq "A5 failed move: exit 1" 1 "$rc"
+eq "A5 failed move: nothing on stdout" "" "$out"
+if grep -q "e.prompt-1.md	move to docs/plans/archive/ failed" "$tmp/x.err"; then ok "A5 failed move: the reason"; else ko "A5 failed move: the reason" "$(cat "$tmp/x.err")"; fi
+if [ -f "$fws/docs/plans/e.prompt-1.md" ]; then ok "A5 failed move: the file stays"; else ko "A5 failed move: the file stays"; fi
+if [ -e "$fws/.chirat/status.log" ]; then ko "A5 failed move: no log line" "$(cat "$fws/.chirat/status.log")"; else ok "A5 failed move: no log line"; fi
+
+# A6: after: finds the prompt that built a branch in the archive.
+printf -- '---\nstatus: pending\nrepo: demo\nbranch: feat/n\nafter: gone-in\n---\n' >"$xpd/n.prompt-1.md"
+eq "A6 after: a deleted branch whose prompt is archived" "$xpd/n.prompt-1.md" "$("$rp" next "$xws" 2>/dev/null)"
+printf -- '---\nstatus: pending\nrepo: demo\nbranch: feat/n\nafter: u1\nafter_mode: done\n---\n' >"$xpd/n.prompt-1.md"
+eq "A6 after_mode: done — satisfied by an archived done prompt" 0 "$("$rp" check "$xws" "$xpd/n.prompt-1.md" >/dev/null 2>&1; echo $?)"
+printf -- '---\nstatus: pending\nrepo: demo\nbranch: feat/n\nafter: gone-in\n---\n' >"$xpd/n.prompt-1.md"
+xp d.prompt-3.md "done" gone-in "$x_open"
+eq "A6 one name in both places: the file in docs/plans decides (unmerged)" \
+  "branch gone-in is gone and its result commit ${x_open:0:7} is not merged into main" "$("$rp" check "$xws" "$xpd/n.prompt-1.md" 2>/dev/null)"
+"$rp" set "$xpd/archive/d.prompt-3.md" commit "$x_open" 2>/dev/null
+"$rp" set "$xpd/d.prompt-3.md" commit "$x_init"
+eq "A6 archived copy is untouched by the refused set" "$(cat "$tmp/d3.copy")" "$(cat "$xpd/archive/d.prompt-3.md")"
+printf -- '---\nstatus: done\nrepo: demo\nbranch: gone-in\ncommit: %s\n---\n' "$x_open" >"$xpd/archive/d.prompt-3.md"
+eq "A6 one name in both places: the file in docs/plans decides (merged)" 0 "$("$rp" check "$xws" "$xpd/n.prompt-1.md" >/dev/null 2>&1; echo $?)"
+
+# A7: lint warns on stderr for a name in both places; stdout and exit unchanged.
+out=$("$rp" lint "$xws" 2>"$tmp/x.err"); rc=$?
+eq "A7 lint: exit 0" 0 "$rc"
+eq "A7 lint: stdout empty" "" "$out"
+eq "A7 lint: the warning" "chirat-prompt: warning: docs/plans/d.prompt-3.md: the name also exists in docs/plans/archive/ — do not reuse an archived name" "$(cat "$tmp/x.err")"
+rm -f "$xpd/d.prompt-3.md" "$xpd/n.prompt-1.md"
+eq "A7 lint: no warning once the name is in one place only" "" "$("$rp" lint "$xws" 2>&1 >/dev/null)"
+
+# A8: set and unset refuse an archived file; get reads it.
+af=$xpd/archive/d.prompt-1.md
+cp "$af" "$tmp/a8.copy"
+eq "A8 set on an archived file: refused" 1 "$("$rp" set "$af" status pending >/dev/null 2>"$tmp/x.err"; echo $?)"
+eq "A8 set: the reason" "chirat-prompt: $af is archived; move it back to docs/plans to change it" "$(cat "$tmp/x.err")"
+eq "A8 unset on an archived file: refused" 1 "$("$rp" unset "$af" branch >/dev/null 2>&1; echo $?)"
+if cmp -s "$tmp/a8.copy" "$af"; then ok "A8 the archived file is unchanged"; else ko "A8 the archived file is unchanged"; fi
+eq "A8 get reads an archived file" m1 "$("$rp" get "$af" branch)"
+mkdir -p "$tmp/archive"
+cp "$af" "$tmp/archive/p.md"
+"$rp" set "$tmp/archive/p.md" status pending 2>/dev/null
+eq "A8 a folder named archive outside a workspace is not the archive" pending "$("$rp" get "$tmp/archive/p.md" status)"
+
+# A9: the prompt the lock names is refused, named or not; a released lock does not count.
+xp l.prompt-13.md "done" m1
+mkdir -p "$xws/.chirat/lock"
+printf 'docs/plans/l.prompt-13.md\n' >"$xws/.chirat/lock/prompt"
+out=$("$rp" archive "$xws" 2>"$tmp/x.err"); rc=$?
+eq "A9 lock: refused without files" "1 " "$rc $out"
+eq "A9 lock: the reason" "$xpd/l.prompt-13.md	held by .chirat/lock (a run or its review is using it)" "$(cat "$tmp/x.err")"
+eq "A9 lock: refused by name" 1 "$("$rp" archive "$xws" docs/plans/l.prompt-13.md >/dev/null 2>&1; echo $?)"
+if [ -f "$xpd/l.prompt-13.md" ]; then ok "A9 lock: the file stays"; else ko "A9 lock: the file stays"; fi
+chmod +t "$xws/.chirat/lock"
+eq "A9 released lock (sticky bit): the prompt moves" "$xpd/l.prompt-13.md" "$("$rp" archive "$xws" 2>/dev/null)"
+chmod -t "$xws/.chirat/lock"
+rm -rf "$xws/.chirat/lock"
+
 # --- guard: push, publish, every commit in the chain -------------------------
 
 jhook() { # jhook <cwd> <command>; like hook, but JSON-escapes the command
