@@ -22,8 +22,8 @@ verified); a local run with another version can differ.
 
 ## Branches and releases
 
-- `main` holds released commits only: every commit on it is a tagged
-  release, so a clone or a pull of the default branch gives the last release.
+- `main` moves only at a release: its tip is always a tagged release, so a
+  clone or a pull of the default branch gives the last release.
 - Development happens on `next`. A change is a branch from `next`: push the
   branch, wait for CI on it, then merge it into `next`. Pull requests target
   `next`.

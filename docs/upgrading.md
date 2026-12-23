@@ -7,8 +7,8 @@ and stopping and restarting the watcher safely. Back to the
 
 ## Routine update
 
-Pull the clone (`git -C ~/code/chirat-src pull`); it brings the latest
-release, since `main` holds releases only. The installed commands are
+Pull the clone (`git -C ~/code/chirat-src pull`); on `main`, the default
+branch, it brings the latest release. The installed commands are
 symlinks into the clone, so they update with it; restart a running watcher
 with `chirat-watch restart` (see below). **The plugin** depends on how the
 marketplace was added:
