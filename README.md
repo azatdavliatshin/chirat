@@ -76,6 +76,9 @@ git clone https://github.com/azatdavliatshin/chirat ~/code/chirat-src
 ~/code/chirat-src/bin/chirat-watch install   # chirat-watch, chirat-prompt, chirat-init → ~/.local/bin
 ```
 
+`main` is the latest release; development happens on the `next` branch (see
+[Branches and releases](docs/development.md#branches-and-releases)).
+
 Make sure `~/.local/bin` is on your `PATH` (`install` says if not). Then
 install the plugin:
 

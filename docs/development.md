@@ -17,6 +17,23 @@ claude plugin validate plugin
 
 CI (`.github/workflows/ci.yml`): all of the above on `ubuntu-latest` and
 `macos-latest`, plus the suites under macOS's `/bin/bash` (3.2).
+CI installs shellcheck 0.12.0 on both systems (a release binary, checksum
+verified); a local run with another version can differ.
+
+## Branches and releases
+
+- `main` holds released commits only: every commit on it is a tagged
+  release, so a clone or a pull of the default branch gives the last release.
+- Development happens on `next`. A change is a branch from `next`: push the
+  branch, wait for CI on it, then merge it into `next`. Pull requests target
+  `next`.
+- A release: the version and CHANGELOG commit lands on `next`; with CI green
+  on `next`, `main` is fast-forwarded to it
+  (`git checkout main && git merge --ff-only next`), tagged `vX.Y.Z`, and
+  `main` and the tag are pushed. Right after a release `main` and `next`
+  point at the same commit.
+- To try unreleased work: `git -C ~/code/chirat-src checkout next`. Nothing
+  is promised about `next` beyond "CI was green on each merged branch".
 
 Reports against the commit guard: a new bypass is first added to
 `plugin/tests/guard-corpus.txt`. It is fixed when the fix is local to one

@@ -7,11 +7,19 @@ and stopping and restarting the watcher safely. Back to the
 
 ## Routine update
 
-Pull the clone (`git -C ~/code/chirat-src pull`). The installed commands are
+Pull the clone (`git -C ~/code/chirat-src pull`); it brings the latest
+release, since `main` holds releases only. The installed commands are
 symlinks into the clone, so they update with it; restart a running watcher
-with `chirat-watch restart` (see below). **The plugin** is a cache snapshot,
-not a link to the clone: after pulling a version that touches `plugin/`, run
-`claude plugin update chirat@chirat`.
+with `chirat-watch restart` (see below). **The plugin** depends on how the
+marketplace was added:
+
+- from the local clone path
+  (`claude plugin marketplace add ~/code/chirat-src`, the README's way): the
+  plugin is read from the clone in place, so the pull updates it too. A new
+  Claude Code session picks it up; `claude plugin update` has nothing to do.
+- from GitHub (`claude plugin marketplace add azatdavliatshin/chirat`): the
+  plugin is a cached copy; run `claude plugin update chirat@chirat` when the
+  version changed.
 
 Coming from 0.3.2 or earlier, run `chirat-watch install` once more to get
 `chirat-init` on `PATH`.
@@ -62,7 +70,8 @@ right after the run, still inside its lock, the watcher starts the plugin's
 read-only `reviewer` agent on another model, writes `review_verdict:` into the
 prompt and sends a second notification
 ([workflow](workflow.md#models-and-reviews)). Update the plugin
-(`claude plugin update chirat@chirat`) and restart the watcher
+(the pull does it if it is read from the clone, otherwise
+`claude plugin update chirat@chirat`) and restart the watcher
 (`chirat-watch restart`), so the agent and the runner match.
 
 - **Cost.** Each `done` run is followed by a second session (by default

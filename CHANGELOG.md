@@ -5,6 +5,13 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+### Changed
+
+- `main` now holds released versions only and development moved to `next`,
+  so `git pull` brings releases, not work in progress.
+- The upgrade guide now describes the plugin update correctly for both
+  install paths (marketplace added from the local clone or from GitHub).
+
 ## [0.5.0] — 2026-12-22
 
 ### Added
