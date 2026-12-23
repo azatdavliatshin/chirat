@@ -15,13 +15,28 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Install shellcheck (macOS)
-        if: runner.os == 'macOS'
-        run: brew install shellcheck
+      - name: Install shellcheck 0.12.0
+        env:
+          SHELLCHECK_VERSION: v0.12.0
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)   asset=linux.x86_64;   sum=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e ;;
+            macOS-ARM64) asset=darwin.aarch64; sum=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307 ;;
+            *) echo "no pinned shellcheck for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          file="shellcheck-$SHELLCHECK_VERSION.$asset.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$file" \
+            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/$file"
+          echo "$sum  $RUNNER_TEMP/$file" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/bin"
+          mv "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Shellcheck
         run: |
           shellcheck --version
+          test "$(shellcheck --version | awk '/^version:/ {print $2}')" = "0.12.0"
           shellcheck bin/chirat-watch bin/chirat-init plugin/bin/chirat-prompt \
             plugin/hooks/guard-commit.sh tests/*.sh plugin/tests/*.sh
 
