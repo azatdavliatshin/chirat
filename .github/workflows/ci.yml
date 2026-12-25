@@ -37,7 +37,7 @@ jobs:
         run: |
           shellcheck --version
           test "$(shellcheck --version | awk '/^version:/ {print $2}')" = "0.12.0"
-          shellcheck bin/chirat-watch bin/chirat-init plugin/bin/chirat-prompt \
+          shellcheck bin/chirat-watch bin/chirat-init plugin/bin/chirat-prompt plugin/lib/notify.sh \
             plugin/hooks/guard-commit.sh tests/*.sh plugin/tests/*.sh
 
       - name: Test chirat-watch

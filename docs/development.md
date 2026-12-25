@@ -10,7 +10,7 @@ Run from the root of the clone:
 
 ```bash
 bash tests/chirat-watch.sh && bash tests/chirat-init.sh && bash plugin/tests/run.sh
-shellcheck bin/chirat-watch bin/chirat-init plugin/bin/chirat-prompt \
+shellcheck bin/chirat-watch bin/chirat-init plugin/bin/chirat-prompt plugin/lib/notify.sh \
   plugin/hooks/guard-commit.sh tests/*.sh plugin/tests/*.sh
 claude plugin validate plugin
 ```
