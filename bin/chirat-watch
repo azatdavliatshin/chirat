@@ -333,10 +333,13 @@
 # that branch in repos/<repo>, or - if there is none; exit is claude's exit
 # code or `interrupted`.
 #
-# After each run a desktop notification (title `chirat: <status>`, subtitle the
-# workspace name) says what to do next, so the human can read the status file
-# and ping the planning session instead of that session polling:
+# When a run starts and after it ends a desktop notification (title
+# `chirat: <status>`, subtitle the workspace name) says what happens or what to
+# do next, so the human can read the status file and ping the planning session
+# instead of that session polling:
 #
+#   started   <stem> started (<model>) on <branch>
+#             (sent once claude is running; no status file, a click opens none)
 #   done      <stem> done → review <status file>, merge <branch>
 #             with the review on: <stem> done → review started (<review model>), <status file>
 #   review    <stem> review: <verdict> → <review file>, merge <branch>
@@ -344,7 +347,8 @@
 #             the text names .chirat/runs/<stem>.<stamp>.review.err instead)
 #   blocked   <stem> needs a decision → question at the top of <status file>
 #   failed    <stem> failed → <status file>, runs/<stem>.<stamp>.err
-#   other     <stem> <status> → <ws>/<status_dir>      (pending after an interrupt)
+#
+# An interrupted run sends nothing after `started`.
 #
 # <status file> is the newest <status_dir>/*<stem>*.md modified since the run
 # started, relative to the workspace, or (no status file); a review file
@@ -372,13 +376,19 @@
 # file is opened at once instead. CHIRAT_NOTIFY_SENDER is removed: 3.x has no
 # `-sender`.
 #
+# notify= in <ws>/.chirat/config chooses which are sent: `all` (the default;
+# any unknown value counts as `all`) or `end`, only the last notification of a
+# run — no `started`, and no `done` when its review starts (the `review` one
+# follows). CHIRAT_NOTIFY=0 turns all of them off and wins over notify=.
+#
 # Everything chirat writes for itself lives in <ws>/.chirat/ (runs/, LATEST,
 # status.log, lock/); everything a human reads stays under docs/. The optional
 # <ws>/.chirat/config (`key=value` lines, `#` comments, no quotes; paths relative
 # to the workspace root) sets plans_dir (default docs/plans), status_dir
 # (default docs/status), default_branch (default main), default_branch.<repo>
 # (the branch of the clone repos/<repo>, which wins over default_branch),
-# notify_open (see the notification above; default empty), review (`off`
+# notify_open (see the notification above; default empty), notify (`all` or
+# `end`, see above; default all), review (`off`
 # turns the review after `done` off for every prompt without its own
 # `review:`; default on) and review_model (the reviewer's model for prompts
 # without `review_model:`; default opus, fable for opus prompts). Unknown keys
@@ -1182,6 +1192,7 @@ runner() {
   claude_pid=$!
   set +m
   printf '%s\n' "$claude_pid" >"$lock_dir/claude.pid"
+  notify "$ws" "$stem" started "$started" "$run" "$model"
   wait "$claude_pid"
   exit_code=$?
   claude_pid=""
@@ -1843,7 +1854,7 @@ status_ws() {
     [ "$n" = 1 ] && line="1 closed prompt" || line="$n closed prompts"
     echo "  archive: $line (chirat-prompt archive $ws)"
   fi
-  echo "  notify: CHIRAT_NOTIFY=${CHIRAT_NOTIFY:-1} CHIRAT_NOTIFY_OPEN=${CHIRAT_NOTIFY_OPEN:-0} notify_open=$(chirat_config "$ws" notify_open "") (this shell's environment)"
+  echo "  notify: CHIRAT_NOTIFY=${CHIRAT_NOTIFY:-1} CHIRAT_NOTIFY_OPEN=${CHIRAT_NOTIFY_OPEN:-0} notify_open=$(chirat_config "$ws" notify_open "") notify=$(notify_level "$ws") (this shell's environment)"
 
   lock_classify "$ws"
   state=$lk_state
@@ -1884,7 +1895,7 @@ cmd_status() {
   local list ws bad=0 last alive_pid=""
   list=$(select_ws "$@") || exit 1
   # shellcheck disable=SC2016 # backticks are literal
-  echo 'A `done` prompt is a branch waiting for your review and merge; nothing lands on `main` by itself, and the next `after:` prompt waits for that merge.'
+  echo 'A `done` prompt is a branch waiting for your review and merge; nothing lands on the default branch by itself, and the next `after:` prompt waits for that merge.'
   legacy_global | sed 's/^/warn: /'
   watcher_line || bad=1
   alive_pid=$(watcher_alive)
@@ -2476,6 +2487,11 @@ doctor_workspace() {
     no=$(chirat_config "$ws" review_model "" 2>/dev/null)
     ok "review: on (model: ${no:-opus; fable for opus prompts})"
   fi
+  no=$(chirat_config "$ws" notify all 2>/dev/null)
+  case $no in
+    all | end) ok "notify: $no" ;;
+    *) warn "notify: unknown value '$no' in $ws/.chirat/config, treated as all" ;;
+  esac
 }
 
 cmd_doctor() {

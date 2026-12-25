@@ -5,8 +5,20 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+### Added
+
+- A `chirat: started` notification when a run starts (`<stem> started
+  (<model>) on <branch>`), before the ones sent when the run and its review
+  end; with `terminal-notifier` the later ones replace it.
+- `notify=all | end` in `.chirat/config`: `end` sends only the last
+  notification of a run. `chirat-watch status` shows the value in effect on
+  its `notify:` line, `chirat-watch doctor <ws>` checks it.
+
 ### Changed
 
+- `chirat-watch status` now says "nothing lands on the default branch by
+  itself" instead of naming `main`, which was wrong with another
+  `default_branch`.
 - `main` now holds released versions only and development moved to `next`,
   so `git pull` brings releases, not work in progress.
 - The upgrade guide now describes the plugin update correctly for both

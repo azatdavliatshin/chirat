@@ -50,23 +50,41 @@ review_file_for() {
   return 0
 }
 
+# notify_level <ws>: the notify= key in effect, `all` or `end`; any other
+# value counts as `all`.
+notify_level() {
+  case $(chirat_config "$1" notify all) in
+    end) echo end ;;
+    *) echo all ;;
+  esac
+}
+
 # notify <ws> <stem> <status> <started epoch> <run> [<extra>]: desktop
-# notification, best effort. <extra> is the review model for a `done` run
-# whose review starts now; with <status> `review` it is the verdict, and
-# <started epoch> is the start of the review (its file is the "status file").
+# notification, best effort. <extra> is the model for `started`; the review
+# model for a `done` run whose review starts now; with <status> `review` it is
+# the verdict, and <started epoch> is the start of the review (its file is the
+# "status file"). With notify=end only the last notification of a run is sent:
+# no `started`, no `done` whose review starts now.
 notify() {
   [ "${CHIRAT_NOTIFY:-1}" != 0 ] || return 0
-  local ws=$1 stem=$2 st=$3 sf branch text title="chirat: $3" pd sd extra=${6:-}
+  local ws=$1 stem=$2 st=$3 sf="" branch text title="chirat: $3" pd sd extra=${6:-}
+  if [ "$(notify_level "$ws")" = end ]; then
+    case $st in
+      started) return 0 ;;
+      done) [ -z "$extra" ] || return 0 ;;
+    esac
+  fi
   pd=$(chirat_config "$ws" plans_dir docs/plans)
   sd=$(chirat_config "$ws" status_dir docs/status)
-  if [ "$st" = review ]; then
-    sf=$(review_file_for "$ws" "$stem" "${4:-0}")
-  else
-    sf=$(status_file_for "$ws" "$stem" "${4:-0}")
-  fi
+  case $st in
+    started) ;; # no status file yet
+    review) sf=$(review_file_for "$ws" "$stem" "${4:-0}") ;;
+    *) sf=$(status_file_for "$ws" "$stem" "${4:-0}") ;;
+  esac
   # shellcheck disable=SC2154 # chirat_prompt is set by the caller
   branch=$("$chirat_prompt" get "$ws/$pd/$stem.md" branch 2>/dev/null) || branch=""
   case $st in
+    started) text="$stem started (${extra:--}) on ${branch:--}" ;;
     done)
       if [ -n "$extra" ]; then text="$stem done → review started ($extra), ${sf:-(no status file)}"
       else text="$stem done → review ${sf:-(no status file)}, merge ${branch:--}"; fi ;;

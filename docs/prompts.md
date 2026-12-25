@@ -39,10 +39,10 @@ verdict, and `after:` still waits for the merge, not for the review.
 ## Statuses
 
 Statuses go `pending` → `running` → `done` | `blocked` | `failed`. A `done`
-prompt is a branch waiting for your review and merge; nothing lands on `main`
-by itself, and the next `after:` prompt waits for that merge. `blocked`: a
-human decision is needed (the question tops the status file); set `pending` to
-re-queue. `failed`: the run could not do the work; read the run's `.err`
+prompt is a branch waiting for your review and merge; nothing lands on the
+default branch by itself, and the next `after:` prompt waits for that merge.
+`blocked`: a human decision is needed (the question tops the status file);
+set `pending` to re-queue. `failed`: the run could not do the work; read the run's `.err`
 (see [troubleshooting](troubleshooting.md)), fix or re-plan, then set
 `pending`. `draft` is inert, for prompts under review: the planning side
 writes a new prompt as `draft` and sets `pending` after your "go"

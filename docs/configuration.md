@@ -38,6 +38,7 @@ text after a value is part of the value.
 | `default_branch` | `main` | what a run branches from, and what `after:` and the review/merge hints compare against; `chirat-init --branch` sets it |
 | `default_branch.<repo>` | `default_branch` | the same for the clone `repos/<repo>`; `chirat-init --repo` sets it for a clone that is not on `main` |
 | `notify_open` | empty | URL or path opened when the notification is clicked (needs `terminal-notifier` 3.x): `claude://claude.ai/project/<uuid>` opens a Project, `claude://claude.ai/chat/<uuid>` a conversation (see [support.claude.com/en/articles/14729294](https://support.claude.com/en/articles/14729294)); a value containing `'` is refused; `chirat-init --project` sets the Project form |
+| `notify` | `all` | which notifications are sent: `all`, or `end` for only the last one of a run (see [Notifications](#notifications)); any other value means `all` |
 | `review` | on | `off` turns the [automatic review](workflow.md#models-and-reviews) after `done` off for every prompt that has no `review:` key of its own; any other value means on |
 | `review_model` | empty | the reviewer's model for prompts without `review_model:`; empty means `opus`, or `fable` for a prompt whose `model:` is `opus` |
 
@@ -94,7 +95,7 @@ repository's build and test commands to `permissions.allow`; under the
 |---|---|
 | `CHIRAT_PERMISSION_MODE` | `claude` permission mode for the watcher (default `auto`); `--permission-mode` wins |
 | `CHIRAT_STOP_GRACE` | seconds the watcher waits for `claude`'s process group after TERM before KILL (default 15) |
-| `CHIRAT_NOTIFY` | `0` turns notifications off |
+| `CHIRAT_NOTIFY` | `0` turns notifications off, whatever `notify=` says |
 | `CHIRAT_NOTIFY_OPEN` | `1`: a click on the notification opens the status file (and `notify_open`, if set) |
 | `CHIRAT_NOTIFY_ACTIVATE` | bundle id activated on click when nothing else applies (default Claude Desktop); empty means no click action |
 | `XDG_CONFIG_HOME` | the watcher's workspace list is `$XDG_CONFIG_HOME/chirat/workspaces` instead of `~/.config/chirat/workspaces` |
@@ -151,16 +152,30 @@ path matches:
 
 ## Notifications
 
-When a run ends, the watcher posts a desktop notification titled
-`chirat: done`, `chirat: blocked` or `chirat: failed` that says what to do
-next, so no chat has to poll. A `done` run whose review is on gets two: the
-first when the run ends (`<stem> done → review started (<model>), <status
-file>`), the second, titled `chirat: review`, when the review ends
-(`<stem> review: <verdict> → <review file>, merge <branch>`; a `failed`
-review names its `.review.err` instead). With `terminal-notifier` the second
-replaces the first. A stop during the review sends no second one. macOS only; `CHIRAT_NOTIFY=0` turns it off. On
-Linux nothing is sent; use `.chirat/LATEST`, `chirat-watch status`, or
-`/chirat:poll` in the chat.
+The watcher posts a desktop notification when a run starts and when it ends,
+so no chat has to poll. The first, `chirat: started`, says
+`<stem> started (<model>) on <branch>` once `claude` is running. When the run
+ends, one titled `chirat: done`, `chirat: blocked` or `chirat: failed` says
+what to do next. A `done` run whose review is on gets three in all:
+`chirat: started`; `chirat: done` when the run ends (`<stem> done → review
+started (<model>), <status file>`); and, titled `chirat: review`, one when the
+review ends (`<stem> review: <verdict> → <review file>, merge <branch>`; a
+`failed` review names its `.review.err` instead). With `terminal-notifier`
+each one replaces the one before, so `chirat: started` gives way to the later
+ones. macOS only; `CHIRAT_NOTIFY=0` turns them all off. On Linux nothing is
+sent; use `.chirat/LATEST`, `chirat-watch status`, or `/chirat:poll` in the
+chat.
+
+`notify=end` in `.chirat/config` keeps only the last notification of a run:
+no `chirat: started`, and no `chirat: done` when a review starts — the
+`chirat: review` one follows. A `done` with no review (review off, or no
+branch head), `blocked` and `failed` are sent as before. `notify=all` (the
+default; any other value counts as `all`) sends everything.
+
+A stop during the review sends no `chirat: review`. Two gaps, known: a run
+that is interrupted (a stop, a signal) sends nothing after `chirat: started`;
+and with `notify=end` a review stopped by a signal sends nothing at all, since
+its `chirat: done` was held back for the review that did not finish.
 
 `terminal-notifier` 3.x (`brew install terminal-notifier`) is preferred: one
 notification per workspace, and it needs its own notification permission,

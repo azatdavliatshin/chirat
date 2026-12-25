@@ -2097,7 +2097,10 @@ rm -f "$FAKE_TN"
 nprompt demo.prompt-1.md sonnet pending
 FAKE_SF=$sf CHIRAT_NOTIFY_OPEN=1 "$watch" --once >/dev/null 2>&1
 has "CHIRAT_NOTIFY_OPEN: file first, then URL" "$FAKE_TN" "open '$sf'; open 'claude://claude.ai/project/x'"
-noflag "CHIRAT_NOTIFY_OPEN: no -open" -open
+# started has no status file: it falls back to -open notify_open; the done one must not
+tnlast() { awk '/^-title$/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$FAKE_TN"; }
+if grep -qx -- -open < <(tnlast); then ko "CHIRAT_NOTIFY_OPEN: no -open on done"; else ok "CHIRAT_NOTIFY_OPEN: no -open on done"; fi
+eq "CHIRAT_NOTIFY_OPEN: the only -open is started's" 1 "$(grep -cx -- -open "$FAKE_TN")"
 noflag "CHIRAT_NOTIFY_OPEN: no -activate" -activate
 absent "CHIRAT_NOTIFY_OPEN: not opened at once under terminal-notifier" "$FAKE_OPEN"
 rm -f "$FAKE_TN" "$sf"
@@ -2168,7 +2171,7 @@ rm -f "$FAKE_OSA" "$ws/docs/status/2026-10-29-demo.prompt-16.md"
 rm -f "$ws"/docs/plans/*.md "$ws"/docs/status/*.md
 nx() { st; grep '^  next:' "$tmp/st.out"; }
 # shellcheck disable=SC2016 # backticks are literal
-eq "status header sentence" 'A `done` prompt is a branch waiting for your review and merge; nothing lands on `main` by itself, and the next `after:` prompt waits for that merge.' "$(head -n 1 "$tmp/st.out")"
+eq "status header sentence" 'A `done` prompt is a branch waiting for your review and merge; nothing lands on the default branch by itself, and the next `after:` prompt waits for that merge.' "$(head -n 1 "$tmp/st.out")"
 eq "status next: queue empty" "  next: queue empty" "$(nx)"
 nprompt demo.prompt-1.md sonnet pending
 nprompt demo.prompt-2.md sonnet pending
@@ -3121,7 +3124,8 @@ eq "R3: review: off — no key" "" "$(rvv demo.prompt-4.md)"
 eq "R3: review: off — the files of 0.3.3" ".chirat/runs/demo.prompt-4.STAMP.err
 .chirat/runs/demo.prompt-4.STAMP.json
 docs/status/2026-10-29-demo.prompt-4.md" "$(rvfiles demo.prompt-4)"
-eq "R3: review: off — one notification, today's text" "display notification \"demo.prompt-4 done → review docs/status/2026-10-29-demo.prompt-4.md, merge feat/r4\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
+eq "R3: review: off — started, then one notification with today's text" "display notification \"demo.prompt-4 started (sonnet) on feat/r4\" with title \"chirat: started\" subtitle \"rv\"
+display notification \"demo.prompt-4 done → review docs/status/2026-10-29-demo.prompt-4.md, merge feat/r4\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
 rm -f "$FAKE_OSA"
 printf 'review=off\n' >"$rv/.chirat/config"
 rvp demo.prompt-5.md sonnet feat/r5
@@ -3131,7 +3135,8 @@ eq "R3: review=off — no key" "" "$(rvv demo.prompt-5.md)"
 eq "R3: review=off — the files of 0.3.3" ".chirat/runs/demo.prompt-5.STAMP.err
 .chirat/runs/demo.prompt-5.STAMP.json
 docs/status/2026-10-29-demo.prompt-5.md" "$(rvfiles demo.prompt-5)"
-eq "R3: review=off — one notification, today's text" "display notification \"demo.prompt-5 done → review docs/status/2026-10-29-demo.prompt-5.md, merge feat/r5\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
+eq "R3: review=off — started, then one notification with today's text" "display notification \"demo.prompt-5 started (sonnet) on feat/r5\" with title \"chirat: started\" subtitle \"rv\"
+display notification \"demo.prompt-5 done → review docs/status/2026-10-29-demo.prompt-5.md, merge feat/r5\" with title \"chirat: done\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
 eq "R3: review=off — LATEST line as in 0.3.3" "demo.prompt-5	done	feat/r5	$(git -C "$rv/repos/demo" rev-parse --short feat/r5)	0" "$(rvlatest demo.prompt-5.md | cut -f2-6)"
 "$watch" status rv >"$tmp/st.out" 2>&1
 has "R3: review=off — status next: line as in 0.3.3" "$tmp/st.out" "  next: review demo.prompt-5 (feat/r5, docs/status/2026-10-29-demo.prompt-5.md), then merge; releases nothing"
@@ -3211,7 +3216,7 @@ for s in TERM HUP; do
   if grep -q "	interrupted" "$rv/.chirat/LATEST"; then ko "R6 ($s): no interrupted line in LATEST" "$(cat "$rv/.chirat/LATEST")"; else ok "R6 ($s): no interrupted line in LATEST"; fi
   absent "R6 ($s): lock released" "$rv/.chirat/lock"
   has "R6 ($s): .review.err notes the stop" "$(first "$rv"/.chirat/runs/demo.prompt-$n.*.review.err)" "review interrupted (SIG$s); prompt left 'done', no verdict"
-  eq "R12 ($s): only the first notification" 1 "$(grep -c '^display notification' "$FAKE_OSA")"
+  eq "R12 ($s): only started and the first notification" 2 "$(grep -c '^display notification' "$FAKE_OSA")"
   has "R12 ($s): ... and it is the done one" "$FAKE_OSA" "demo.prompt-$n done → review started (opus)"
   git -C "$rv/repos/demo" merge -q --no-edit "feat/r$n"
   n=$((n + 1))
@@ -3308,7 +3313,8 @@ unset CHIRAT_NOTIFY
 rm -f "$FAKE_OSA"
 rvp demo.prompt-23.md sonnet feat/r23
 FAKE_SF=$rv/docs/status/2026-10-29-demo.prompt-23.md rvrun
-eq "R12: two notifications, in order, with the texts of the review" "display notification \"demo.prompt-23 done → review started (opus), docs/status/2026-10-29-demo.prompt-23.md\" with title \"chirat: done\" subtitle \"rv\"
+eq "R12: three notifications, in order, started and the texts of the review" "display notification \"demo.prompt-23 started (sonnet) on feat/r23\" with title \"chirat: started\" subtitle \"rv\"
+display notification \"demo.prompt-23 done → review started (opus), docs/status/2026-10-29-demo.prompt-23.md\" with title \"chirat: done\" subtitle \"rv\"
 display notification \"demo.prompt-23 review: merge-ready → docs/status/$today-demo.prompt-23.review.md, merge feat/r23\" with title \"chirat: review\" subtitle \"rv\"" "$(grep '^display notification' "$FAKE_OSA")"
 rm -f "$FAKE_OSA"
 rvp demo.prompt-24.md sonnet feat/r24 'fake-review: exit 2'
@@ -3325,7 +3331,7 @@ PATH=$tmp/tn:$PATH
 printf 'notify_open=claude://claude.ai/project/x\n' >"$rv/.chirat/config"
 rvp demo.prompt-26.md sonnet feat/r26
 rvrun
-eq "R12: terminal-notifier: both with -open notify_open, same group" "2 2 2" "$(grep -c '^-open$' "$FAKE_TN") $(grep -c '^claude://claude.ai/project/x$' "$FAKE_TN") $(grep -c '^chirat:rv$' "$FAKE_TN")"
+eq "R12: terminal-notifier: all three with -open notify_open, same group" "3 3 3" "$(grep -c '^-open$' "$FAKE_TN") $(grep -c '^claude://claude.ai/project/x$' "$FAKE_TN") $(grep -c '^chirat:rv$' "$FAKE_TN")"
 PATH=${PATH#"$tmp/tn:"}
 rm -f "$FAKE_TN" "$rv/.chirat/config"
 for b in r23 r24 r25 r26; do git -C "$rv/repos/demo" merge -q --no-edit "feat/$b"; done
@@ -3444,6 +3450,169 @@ ar_lines=$(wc -l <"$log" 2>/dev/null | tr -d ' ')
 XDG_CONFIG_HOME=$tmp/cfgar "$watch" --once >/dev/null 2>"$tmp/stderr"
 eq_log "AR2: no misnamed line in watch.log" 0 "$(awk -F'\t' '$2 == "misnamed" && $3 == w' w="$aw" "$log" | wc -l | tr -d ' ')"
 eq "AR2: the pass logged no line at all" "${ar_lines:-0}" "$(wc -l <"$log" 2>/dev/null | tr -d ' ')"
+
+# --- notifications: started, notify=all | end (N1–N9) ------------------------
+# A workspace of its own with the review on; FAKE_COMMIT=1 gives a run its
+# branch head, which the review needs.
+
+ns=$tmp/ns
+mkdir -p "$ns"/docs/{plans,status} "$ns/repos" "$ns/.chirat"
+git init -q -b main "$ns/repos/demo"
+git -C "$ns/repos/demo" commit -q --allow-empty -m init
+git -C "$ns" init -q
+printf '%s\n' "$ns" >"$XDG_CONFIG_HOME/chirat/workspaces"
+unset CHIRAT_NOTIFY
+nsp() { # nsp <file> <branch> [body line…]: a pending sonnet prompt in $ns
+  local f=$1 b=$2
+  shift 2
+  {
+    printf '%s\n' '---' 'model: sonnet' 'status: pending' 'repo: demo' "branch: $b" '---' "# $f"
+    [ $# -eq 0 ] || printf '%s\n' "$@"
+  } >"$ns/docs/plans/$f"
+}
+nsst() { "$rp" get "$ns/docs/plans/$1" status; }
+nsn() { grep '^display notification' "$FAKE_OSA" 2>/dev/null; }
+nstitles() { nsn | sed 's/.* with title "chirat: \([a-z]*\)".*/\1/' | tr '\n' ' ' | sed 's/ $//'; }
+nsmerge() { git -C "$ns/repos/demo" merge -q --no-edit "$1"; }
+
+# N1 a run with the review on: started, done → review started, review
+rm -f "$FAKE_OSA" "$FAKE_OPEN"
+nsp demo.prompt-1.md feat/n1
+FAKE_COMMIT=1 FAKE_SF=$ns/docs/status/2026-10-29-demo.prompt-1.md CHIRAT_NOTIFY_OPEN=1 "$watch" --once >/dev/null 2>&1
+eq "N1: started, done, review, in order" "started done review" "$(nstitles)"
+eq "N1: the started text" "display notification \"demo.prompt-1 started (sonnet) on feat/n1\" with title \"chirat: started\" subtitle \"ns\"" "$(nsn | head -n 1)"
+eq "N1: CHIRAT_NOTIFY_OPEN=1 opens nothing for started" "$ns/docs/status/2026-10-29-demo.prompt-1.md
+$ns/docs/status/$today-demo.prompt-1.review.md" "$(cat "$FAKE_OPEN" 2>/dev/null)"
+nsmerge feat/n1
+rm -f "$FAKE_OPEN"
+
+# N2 a retry sends it again: failed, set back to pending, run again
+rm -f "$FAKE_OSA"
+nsp demo.prompt-2.md feat/n2
+FAKE_FINAL=failed "$watch" --once >/dev/null 2>&1
+eq "N2: the failed run: started, failed" "started failed" "$(nstitles)"
+"$rp" set "$ns/docs/plans/demo.prompt-2.md" status pending
+FAKE_FINAL=blocked "$watch" --once >/dev/null 2>&1
+"$rp" set "$ns/docs/plans/demo.prompt-2.md" status pending
+"$watch" --once >/dev/null 2>&1
+eq "N2: every run sends started again" "started failed started blocked started done" "$(nstitles)"
+
+# N3 --dry-run and CHIRAT_NOTIFY=0 send nothing
+rm -f "$FAKE_OSA"
+nsp demo.prompt-3.md feat/n3
+"$watch" --once --dry-run >/dev/null 2>&1
+absent "N3: --dry-run sends nothing" "$FAKE_OSA"
+CHIRAT_NOTIFY=0 "$watch" --once >/dev/null 2>&1
+eq "N3: CHIRAT_NOTIFY=0: the run happened" "done" "$(nsst demo.prompt-3.md)"
+absent "N3: CHIRAT_NOTIFY=0 sends nothing, started included" "$FAKE_OSA"
+
+# N4 a stop during the run ends as before; started was sent, nothing after it
+rm -f "$FAKE_OSA"
+nsp demo.prompt-4.md feat/n4
+lines_before=$(wc -l <"$log" | tr -d ' ')
+FAKE_MODE="sleep" "$watch" --once >"$tmp/out" 2>"$tmp/stderr" &
+wpid=$!
+until_true 100 test -s "$ns/.chirat/lock/claude.pid"
+until_true 50 grep -q 'chirat: started' "$FAKE_OSA"
+kill -TERM "$wpid"
+wait "$wpid"
+eq "N4: watcher exits 130" 130 $?
+eq "N4: prompt back to pending" pending "$(nsst demo.prompt-4.md)"
+has "N4: err notes the interruption" "$(first "$ns"/.chirat/runs/demo.prompt-4.*.err)" "chirat-watch was interrupted with the prompt still 'running'; set to pending (SIGTERM)"
+eq "N4: LATEST records interrupted" "demo.prompt-4	pending	feat/n4	-	interrupted" "$(tail -n 1 "$ns/.chirat/LATEST" | cut -f2-6)"
+eq_log "N4: one more log line" $((lines_before + 1)) "$(wc -l <"$log" | tr -d ' ')"
+eq "N4: log exit column is interrupted" interrupted "$(tail -n 1 "$log" | cut -f5)"
+absent "N4: lock released" "$ns/.chirat/lock"
+eq "N4: exactly started, nothing after it" "started" "$(nstitles)"
+rm -f "$ns/docs/plans/demo.prompt-4.md"
+
+# N5 notify=end: only the last notification of a run
+printf 'notify=end\n' >"$ns/.chirat/config"
+rm -f "$FAKE_OSA"
+nsp demo.prompt-5.md feat/n5
+FAKE_COMMIT=1 "$watch" --once >/dev/null 2>&1
+eq "N5: review on → only review" "review" "$(nstitles)"
+has "N5: ... with its text" "$FAKE_OSA" "demo.prompt-5 review: merge-ready → docs/status/$today-demo.prompt-5.review.md, merge feat/n5"
+nsmerge feat/n5
+rm -f "$FAKE_OSA"
+nsp demo.prompt-6.md feat/n6 'fake-review: exit 2'
+FAKE_COMMIT=1 "$watch" --once >/dev/null 2>&1
+eq "N5: a failed review → only review" "review" "$(nstitles)"
+has "N5: ... naming its .review.err" "$FAKE_OSA" "demo.prompt-6 review: failed → .chirat/runs/demo.prompt-6."
+nsmerge feat/n6
+rm -f "$FAKE_OSA"
+nsp demo.prompt-7.md feat/n7
+"$rp" set "$ns/docs/plans/demo.prompt-7.md" review off
+FAKE_COMMIT=1 "$watch" --once >/dev/null 2>&1
+eq "N5: review off → only done" "done" "$(nstitles)"
+has "N5: ... with today's text" "$FAKE_OSA" "demo.prompt-7 done → review"
+nsmerge feat/n7
+rm -f "$FAKE_OSA"
+nsp demo.prompt-8.md feat/n8
+"$watch" --once >/dev/null 2>&1
+eq "N5: review on, no branch head → only done" "done" "$(nstitles)"
+rm -f "$FAKE_OSA"
+nsp demo.prompt-9.md feat/n9
+FAKE_FINAL=blocked "$watch" --once >/dev/null 2>&1
+eq "N5: blocked → blocked" "blocked" "$(nstitles)"
+rm -f "$FAKE_OSA"
+nsp demo.prompt-10.md feat/n10
+FAKE_FINAL=failed "$watch" --once >/dev/null 2>&1
+eq "N5: failed → failed" "failed" "$(nstitles)"
+rm -f "$FAKE_OSA"
+nsp demo.prompt-11.md feat/n11
+FAKE_MODE="sleep" "$watch" --once >/dev/null 2>&1 &
+wpid=$!
+until_true 100 test -s "$ns/.chirat/lock/claude.pid"
+sleep 0.3
+kill -TERM "$wpid"
+wait "$wpid"
+eq "N5: an interrupted run sends nothing" "" "$(nstitles)"
+rm -f "$ns/docs/plans/demo.prompt-11.md"
+
+# N6 CHIRAT_NOTIFY=0 still wins over notify=
+rm -f "$FAKE_OSA"
+nsp demo.prompt-12.md feat/n12
+CHIRAT_NOTIFY=0 "$watch" --once >/dev/null 2>&1
+absent "N6: CHIRAT_NOTIFY=0 with notify=end sends nothing" "$FAKE_OSA"
+
+# N7 an unknown value is all
+printf 'notify=some\n' >"$ns/.chirat/config"
+rm -f "$FAKE_OSA"
+nsp demo.prompt-13.md feat/n13
+FAKE_COMMIT=1 "$watch" --once >/dev/null 2>&1
+eq "N7: notify=some behaves as all" "started done review" "$(nstitles)"
+nsmerge feat/n13
+
+# N8 status shows the value in effect; doctor names it, warns on an unknown one
+nsstat() { "$watch" status "$ns" 2>&1 | grep '^  notify:'; }
+nsdoc() { "$watch" doctor "$ns" 2>&1 | grep '^[a-z]* *notify:'; }
+eq "N8: status: unknown value shows as all" "  notify: CHIRAT_NOTIFY=1 CHIRAT_NOTIFY_OPEN=0 notify_open= notify=all (this shell's environment)" "$(nsstat)"
+eq "N8: doctor: unknown value warns" "warn notify: unknown value 'some' in <ws>/.chirat/config, treated as all" "$(nsdoc | sed 's#in .*/ns/.chirat/config#in <ws>/.chirat/config#')"
+printf 'notify=end\n' >"$ns/.chirat/config"
+eq "N8: status: notify=end" "  notify: CHIRAT_NOTIFY=1 CHIRAT_NOTIFY_OPEN=0 notify_open= notify=end (this shell's environment)" "$(nsstat)"
+eq "N8: doctor: notify=end" "ok   notify: end" "$(nsdoc)"
+rm -f "$ns/.chirat/config"
+eq "N8: status: default all" "  notify: CHIRAT_NOTIFY=1 CHIRAT_NOTIFY_OPEN=0 notify_open= notify=all (this shell's environment)" "$(nsstat)"
+eq "N8: doctor: default all" "ok   notify: all" "$(nsdoc)"
+
+# N9 a workspace held by the cap sends nothing until it runs
+rm -f "$FAKE_OSA"
+mkpws nh1 nh2
+pprompt nh1 demo.prompt-1.md 3; pprompt nh2 demo.prompt-1.md
+pcfg nh1 nh2
+preset
+"$watch" --interval 1000 --max-parallel 1 >"$tmp/out" 2>"$tmp/stderr" &
+wpid=$!
+wait_claude_in nh1 demo.prompt-1.md
+until_true 100 held_at_least nh2 1
+eq_log "N9: nh2 held" 1 "$(held_lines nh2)"
+eq "N9: held → no notification for nh2" 0 "$(cat "$FAKE_OSA" 2>/dev/null | grep -c 'subtitle "nh2"')"
+until_true 150 runs_at_least 2
+stop_watcher "$wpid"
+eq "N9: nh2 ran" "done" "$(pst nh2 demo.prompt-1.md)"
+eq "N9: one started for nh2, once it ran" 1 "$(grep -c 'started (sonnet) on feat/x\" with title \"chirat: started\" subtitle \"nh2\"' "$FAKE_OSA")"
+export CHIRAT_NOTIFY=0
 
 # --- summary -------------------------------------------------------------
 

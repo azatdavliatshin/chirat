@@ -71,7 +71,7 @@ failed runs.
   review_verdict: <written by the watcher after the review: merge-ready | needs-changes | failed>
   ---
   ```
-  A `done` prompt is a branch waiting for the human's review and merge; nothing lands on `main` by itself, and the next `after:` prompt waits for that merge.
+  A `done` prompt is a branch waiting for the human's review and merge; nothing lands on the default branch by itself, and the next `after:` prompt waits for that merge.
   After `done` the watcher runs the read-only `reviewer` agent on the
   branch (on `review_model:`), writes `docs/status/YYYY-MM-DD-<topic>.review.md`
   and `review_verdict:`, and only then frees the workspace; the verdict never

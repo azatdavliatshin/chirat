@@ -66,7 +66,8 @@ that is all chirat does.
    branch in `repos/<repo>`, committing at the prompt's checkpoints.
 3. A status file appears in `docs/status/`; you hear back through a
    notification, `chirat-watch status`, or by saying "check" in the chat
-   ([configuration](configuration.md#notifications)). For a `done` run the
+   ([configuration](configuration.md#notifications)); the start of the run is
+   announced by a notification too. For a `done` run the
    watcher then has the branch reviewed on another model; the review file
    (`docs/status/<date>-<topic>.review.md`) and its verdict arrive with a
    second notification.

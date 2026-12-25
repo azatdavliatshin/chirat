@@ -56,6 +56,15 @@ survives, or the group cannot be inspected, that prompt and lock stay as they
 are and the log says `interrupted-alive`; the next start waits for that
 group. Run `chirat-watch status` to see the state.
 
+## From 0.5.0
+
+One more notification per run: `chirat: started`, sent when `claude` starts,
+before the ones that come when the run and its review end. With
+`terminal-notifier` the later ones replace it. For one notification per run,
+set `notify=end` in `.chirat/config`
+([configuration](configuration.md#notifications)). Restart the watcher
+(`chirat-watch restart`) to pick it up.
+
 ## From 0.4.x
 
 Nothing to do. `chirat-watch status` may show an `archive: N closed prompts`

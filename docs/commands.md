@@ -59,7 +59,7 @@ What the permission mode means for you: [safety](safety.md#permissions).
 | `--permission-mode M` | `claude` permission mode, passed through (default `auto`) |
 | `--tmux` | the older spelling of `start`: start the watcher in a detached tmux session `chirat`; refuses if it exists. Also takes `--once` and `--dry-run`, and does not wait for the watcher's pid |
 | `--version` | print the version |
-| `status [ws…]` | read-only: watcher, tmux session, log, and per workspace the queue, an `archive: N closed prompts (chirat-prompt archive <ws>)` line right after it when `chirat-prompt archive <ws> --dry-run` would move something, lock, last run and a `next:` line (for a reviewed `done` prompt: `next: review <stem> (<branch>, <status file>; review: <verdict>, <review file>), then merge; releases …`); exit 1 when something is `STALE` (a `running` prompt without a lock, as an interactive `/chirat:next` leaves, is only `warn:`). Reads `watcher.pid` and `watcher.flags`, which a running watcher keeps next to `watch.log` |
+| `status [ws…]` | read-only: watcher, tmux session, log, and per workspace the queue, an `archive: N closed prompts (chirat-prompt archive <ws>)` line right after it when `chirat-prompt archive <ws> --dry-run` would move something, a `notify:` line (`CHIRAT_NOTIFY`, `CHIRAT_NOTIFY_OPEN`, `notify_open` and `notify=<all\|end>`, the value in effect), lock, last run and a `next:` line (for a reviewed `done` prompt: `next: review <stem> (<branch>, <status file>; review: <verdict>, <review file>), then merge; releases …`); exit 1 when something is `STALE` (a `running` prompt without a lock, as an interactive `/chirat:next` leaves, is only `warn:`). Reads `watcher.pid` and `watcher.flags`, which a running watcher keeps next to `watch.log` |
 | `recover [--dry-run] [ws…]` | stale-lock recovery on demand; refuses a workspace whose lock is live |
 | `logs [-n N] [-f] [ws…]` | the last N (default 20) lines of `watch.log`; `-f` follows |
 | `tail [-f] [ws]` | the run in progress: assistant text and tool calls, one line each, from Claude Code's transcripts under `~/.claude/projects/`; no tool output; times in UTC. With several runs live and no `ws`, it refuses and lists one `chirat-watch tail <name>` per line |
@@ -89,6 +89,7 @@ part.
 | `default_branch.<repo>` | `warn` | a key for which there is no clone `repos/<repo>` (a typo, say) |
 | `notify_open` | `ok` / `warn` | set, with no placeholder left |
 | `review` | `ok` | the effective review setting from `.chirat/config`: `review: on (model: opus; fable for opus prompts)`, `review: on (model: <review_model>)` or `review: off`; a prompt's own `review:` / `review_model:` still wins |
+| `notify` | `ok` / `warn` | `notify: all` or `notify: end` from `.chirat/config`; `warn` for any other value, which is treated as `all` |
 
 `includeIf` can be `ok` while `identity` is `FAIL`: git itself does not follow a
 symlink in the pattern, so use the physical path. `doctor` does not contact
