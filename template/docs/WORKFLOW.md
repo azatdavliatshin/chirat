@@ -85,6 +85,11 @@ failed runs.
   (inert — the runner takes only `pending`), posts a three-line summary,
   and flips it to `pending` only when the human says "go" after reading or editing
   the file. `prompt_review: off` writes `pending` directly.
+- Before the "go", a draft can be read against the code:
+  `chirat-prompt draft-review docs/plans/<topic>.prompt-N.md` (run by the
+  human, never by the watcher) writes `docs/status/YYYY-MM-DD-<topic>.draft-review.md`
+  with a `ready` / `needs changes` verdict; `chirat-prompt draft-review-state`
+  says whether the draft changed since (`stale`).
 - When the planning chat writes a draft prompt, it opens the file as a
   document in the chat's side panel (not pasted into the message), so the
   review happens without leaving the chat; the file is the source of truth.

@@ -17,7 +17,8 @@ file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 # status_file_for <ws> <stem> [min mtime]: the newest <status_dir>/*<stem>*.md
 # (modified at or after min mtime), relative to <ws>; nothing when none.
 # prompt-1 does not match prompt-16: a digit may not follow the stem. A review
-# file (*.review.md, or the older *-review-<stem>.md) is never a status file.
+# file (*.review.md, or the older *-review-<stem>.md) and a draft review
+# (*.draft-review.md) are never a status file.
 status_file_for() {
   local ws=$1 stem=$2 min=${3:-0} f name t best="" best_t=0 sd
   sd=$(chirat_config "$ws" status_dir docs/status)
@@ -25,7 +26,7 @@ status_file_for() {
     [ -f "$f" ] || continue
     name=${f##*/}
     case ${name#*"$stem"} in [0-9]*) continue ;; esac
-    case $name in *.review.md | *-review-"$stem".md) continue ;; esac
+    case $name in *.review.md | *-review-"$stem".md | *.draft-review.md) continue ;; esac
     t=$(file_mtime "$f") || continue
     [ "$t" -ge "$min" ] || continue
     if [ -z "$best" ] || [ "$t" -ge "$best_t" ]; then best=$f best_t=$t; fi
@@ -50,6 +51,22 @@ review_file_for() {
   return 0
 }
 
+# draft_review_file_for <ws> <stem> [min mtime]: the newest draft review of
+# the prompt, <status_dir>/YYYY-MM-DD-<stem>.draft-review.md (modified at or
+# after min mtime), relative to <ws>; nothing when none
+draft_review_file_for() {
+  local ws=$1 stem=$2 min=${3:-0} f t best="" best_t=0 sd
+  sd=$(chirat_config "$ws" status_dir docs/status)
+  for f in "$ws/$sd"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$stem".draft-review.md; do
+    [ -f "$f" ] || continue
+    t=$(file_mtime "$f") || continue
+    [ "$t" -ge "$min" ] || continue
+    if [ -z "$best" ] || [ "$t" -ge "$best_t" ]; then best=$f best_t=$t; fi
+  done
+  [ -n "$best" ] && printf '%s\n' "${best#"$ws"/}"
+  return 0
+}
+
 # notify_level <ws>: the notify= key in effect, `all` or `end`; any other
 # value counts as `all`.
 notify_level() {
@@ -63,11 +80,15 @@ notify_level() {
 # notification, best effort. <extra> is the model for `started`; the review
 # model for a `done` run whose review starts now; with <status> `review` it is
 # the verdict, and <started epoch> is the start of the review (its file is the
-# "status file"). With notify=end only the last notification of a run is sent:
-# no `started`, no `done` whose review starts now.
+# "status file"). With <status> `draft-review` (chirat-prompt draft-review) it
+# is the draft review's verdict, <started epoch> the start of that review and
+# <run> its <stem>.<stamp> under .chirat/draft-reviews/; it has its own group
+# (`chirat:<ws name>:draft`) and is sent with notify=all and notify=end alike.
+# With notify=end only the last notification of a run is sent: no `started`,
+# no `done` whose review starts now.
 notify() {
   [ "${CHIRAT_NOTIFY:-1}" != 0 ] || return 0
-  local ws=$1 stem=$2 st=$3 sf="" branch text title="chirat: $3" pd sd extra=${6:-}
+  local ws=$1 stem=$2 st=$3 sf="" branch text title="chirat: $3" pd sd extra=${6:-} group
   if [ "$(notify_level "$ws")" = end ]; then
     case $st in
       started) return 0 ;;
@@ -79,6 +100,7 @@ notify() {
   case $st in
     started) ;; # no status file yet
     review) sf=$(review_file_for "$ws" "$stem" "${4:-0}") ;;
+    draft-review) sf=$(draft_review_file_for "$ws" "$stem" "${4:-0}"); title="chirat: draft review" ;;
     *) sf=$(status_file_for "$ws" "$stem" "${4:-0}") ;;
   esac
   # shellcheck disable=SC2154 # chirat_prompt is set by the caller
@@ -91,6 +113,9 @@ notify() {
     review)
       if [ "$extra" = failed ]; then text="$stem review: failed → .chirat/runs/${5:-$stem.*}.review.err, merge ${branch:--}"
       else text="$stem review: $extra → ${sf:-(no review file)}, merge ${branch:--}"; fi ;;
+    draft-review)
+      if [ "$extra" = failed ]; then text="$stem draft review: failed → .chirat/draft-reviews/${5:-$stem.*}.err"
+      else text="$stem draft review: $extra → ${sf:-(no review file)}"; fi ;;
     blocked) text="$stem needs a decision → question at the top of ${sf:-(no status file)}" ;;
     failed) text="$stem failed → ${sf:-(no status file)}, .chirat/runs/${5:-$stem.*}.err" ;;
     *) text="$stem $st → ${ws##*/}/$sd" ;;
@@ -100,9 +125,16 @@ notify() {
   local ws_name=${ws##*/} cmd="" url q="'" open_file="" tn=0 errf="" rc=0 tnerr
   local activate=${CHIRAT_NOTIFY_ACTIVATE-com.anthropic.claudefordesktop}
   command -v terminal-notifier >/dev/null 2>&1 && tn=1
-  [ -z "${5:-}" ] || errf="$ws/.chirat/runs/$5.err"
+  group="chirat:$ws_name"
+  if [ -n "${5:-}" ]; then
+    case $st in
+      draft-review) errf="$ws/.chirat/draft-reviews/$5.err" ;;
+      *) errf="$ws/.chirat/runs/$5.err" ;;
+    esac
+  fi
+  [ "$st" != draft-review ] || group="chirat:$ws_name:draft"
   if [ "${CHIRAT_NOTIFY_OPEN:-0}" = 1 ] && [ -n "$sf" ]; then
-    case $st in done | blocked | failed | review) open_file="$ws/$sf" ;; esac
+    case $st in done | blocked | failed | review | draft-review) open_file="$ws/$sf" ;; esac
   fi
   url=$(chirat_config "$ws" notify_open "")
   case $url in
@@ -115,7 +147,7 @@ notify() {
         *) cmd="open '$open_file'" ;;
       esac
     fi
-    local args=(-title "$title" -subtitle "$ws_name" -message "$text" -group "chirat:$ws_name")
+    local args=(-title "$title" -subtitle "$ws_name" -message "$text" -group "$group")
     if [ -n "$cmd" ]; then
       [ -z "$url" ] || cmd="$cmd; open '$url'"
       args+=(-execute "$cmd")

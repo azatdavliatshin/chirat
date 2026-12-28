@@ -3614,6 +3614,113 @@ eq "N9: nh2 ran" "done" "$(pst nh2 demo.prompt-1.md)"
 eq "N9: one started for nh2, once it ran" 1 "$(grep -c 'started (sonnet) on feat/x\" with title \"chirat: started\" subtitle \"nh2\"' "$FAKE_OSA")"
 export CHIRAT_NOTIFY=0
 
+# --- draft reviews: status file, drafts: line, run log (DW1–DW4) ---------------
+# The record and review files are made by hand here, as
+# `chirat-prompt draft-review` writes them (its own tests are in
+# plugin/tests/run.sh); the watcher only reads and commits them.
+
+dw=$tmp/dw
+mkdir -p "$dw"/docs/{plans,status} "$dw/repos" "$dw/.chirat/draft-reviews"
+git init -q -b main "$dw/repos/demo"
+git -C "$dw/repos/demo" commit -q --allow-empty -m init
+git -C "$dw" init -q
+git -C "$dw" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+printf '%s\n' "$dw" >"$XDG_CONFIG_HOME/chirat/workspaces"
+dwp() { # dwp <file> <status> [body line…]: a sonnet prompt in $dw
+  local f=$1 s=$2
+  shift 2
+  {
+    printf '%s\n' '---' 'model: sonnet' "status: $s" 'repo: demo' 'branch: feat/dw' '---' "# $f"
+    [ $# -eq 0 ] || printf '%s\n' "$@"
+  } >"$dw/docs/plans/$f"
+}
+dwrec() { # dwrec <stem> <verdict> <rev> <code sha>: a record for the prompt as it is now
+  printf '%s\n' "prompt_sha=$(git hash-object --no-filters "$dw/docs/plans/$1.md")" "rev=$3" "code_sha=$4" \
+    "verdict=$2" "file=docs/status/$today-$1.draft-review.md" model=opus "time=2026-12-28T10:00:00+0000" "run=$1.20261228-100000" \
+    >"$dw/.chirat/draft-reviews/$1"
+}
+dwmain=$(git -C "$dw/repos/demo" rev-parse main)
+
+# DW1 status_file_for never takes a draft review; review_file_for ignores one
+unset CHIRAT_NOTIFY
+rm -f "$FAKE_OSA"
+dwp demo.prompt-1.md pending
+printf 'Verdict: ready\n' >"$dw/docs/status/2099-01-01-demo.prompt-1.draft-review.md"
+touch -t 209901010000 "$dw/docs/status/2099-01-01-demo.prompt-1.draft-review.md"
+FAKE_FINAL=blocked FAKE_SF=$dw/docs/status/$today-demo.prompt-1.md "$watch" --once >/dev/null 2>&1
+eq "DW1 the run is blocked" blocked "$("$rp" get "$dw/docs/plans/demo.prompt-1.md" status)"
+has "DW1 the notification names the status file, not a later draft review" "$FAKE_OSA" "demo.prompt-1 needs a decision → question at the top of docs/status/$today-demo.prompt-1.md"
+eq "DW1 status names the status file" "  next: answer demo.prompt-1 (docs/status/$today-demo.prompt-1.md)" "$("$watch" status "$dw" 2>&1 | grep '^  next:')"
+export CHIRAT_NOTIFY=0
+dwrf=$(
+  chirat_config() { printf '%s\n' "$3"; }
+  # shellcheck source=plugin/lib/notify.sh
+  . "$root/plugin/lib/notify.sh"
+  review_file_for "$dw" demo.prompt-1
+)
+eq "DW1 review_file_for ignores a draft review" "" "$dwrf"
+rm -f "${dw:?}/docs/status/2099-01-01-demo.prompt-1.draft-review.md"
+rm -f "${dw:?}"/docs/plans/*.md "${dw:?}"/docs/status/*.md
+git -C "$dw" add -A >/dev/null 2>&1
+git -C "$dw" -c user.name=t -c user.email=t@t commit -q -m clean >/dev/null 2>&1
+
+# DW2 the drafts: line
+dwst() { "$watch" status "$dw" 2>&1; }
+dwp demo.prompt-2.md pending
+eq "DW2 no draft, no line" 0 "$(dwst | grep -c '^  drafts:')"
+dwp demo.prompt-3.md draft
+eq "DW2 one draft without a review" "  drafts: demo.prompt-3 (no review)" "$(dwst | grep '^  drafts:')"
+eq "DW2 placed right after the queue: line" "  drafts:" "$(dwst | grep -A1 '^  queue:' | sed -n 2p | cut -c1-9)"
+dwrec demo.prompt-3 ready main "$dwmain"
+dwp demo.prompt-4.md draft
+dwrec demo.prompt-4 needs-changes main "$dwmain"
+printf 'an edit\n' >>"$dw/docs/plans/demo.prompt-4.md"
+dwp demo.prompt-5.md draft
+eq "DW2 fresh, stale, none" "  drafts: demo.prompt-3 (fresh: ready), demo.prompt-4 (stale: needs-changes), demo.prompt-5 (no review)" "$(dwst | grep '^  drafts:')"
+git -C "$dw/repos/demo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved
+eq "DW2 code moved" "  drafts: demo.prompt-3 (fresh: ready, code moved), demo.prompt-4 (stale: needs-changes, code moved), demo.prompt-5 (no review)" "$(dwst | grep '^  drafts:')"
+dwrec demo.prompt-5 failed main "$(git -C "$dw/repos/demo" rev-parse main)"
+eq "DW2 a failed review" "demo.prompt-5 (failed)" "$(dwst | grep '^  drafts:' | sed 's/.*, //')"
+eq "DW2 the queue: line does not count drafts" "  queue: 1 pending (demo.prompt-2), 0 running, 0 blocked, 0 failed" "$(dwst | grep '^  queue:')"
+rm -f "${dw:?}"/docs/plans/*.md
+rm -f "${dw:?}"/.chirat/draft-reviews/demo.prompt-*
+
+# DW3 commit_run_log takes the prompt's own draft review along, not another prompt's
+dwp demo.prompt-6.md pending
+dwp demo.prompt-7.md draft
+dwrec demo.prompt-6 ready main "$dwmain"
+dwrec demo.prompt-7 ready main "$dwmain"
+for dws_ in demo.prompt-6 demo.prompt-7; do
+  printf 'Verdict: ready\n' >"$dw/docs/status/$today-$dws_.draft-review.md"
+  printf '{}\n' >"$dw/.chirat/draft-reviews/$dws_.20261228-100000.json"
+  printf 'stderr\n' >"$dw/.chirat/draft-reviews/$dws_.20261228-100000.err"
+done
+printf 'x\n' >"$dw/docs/status/$today-demo.prompt-66.draft-review.md"
+printf 'x\n' >"$dw/.chirat/draft-reviews/demo.prompt-66"
+"$watch" --once >/dev/null 2>&1
+eq "DW3 the run happened" "done" "$("$rp" get "$dw/docs/plans/demo.prompt-6.md" status)"
+eq "DW3 the run log commit" "docs: run log demo.prompt-6" "$(git -C "$dw" log -1 --format=%s)"
+eq "DW3 the prompt's draft review, record and logs are committed" "" "$(git -C "$dw" status --porcelain -- "docs/status/$today-demo.prompt-6.draft-review.md" .chirat/draft-reviews/demo.prompt-6 .chirat/draft-reviews/demo.prompt-6.20261228-100000.json .chirat/draft-reviews/demo.prompt-6.20261228-100000.err)"
+eq "DW3 ... in that commit" ".chirat/draft-reviews/demo.prompt-6
+.chirat/draft-reviews/demo.prompt-6.20261228-100000.err
+.chirat/draft-reviews/demo.prompt-6.20261228-100000.json
+docs/status/$today-demo.prompt-6.draft-review.md" "$(git -C "$dw" show --name-only --format= HEAD | grep -e draft-review | LC_ALL=C sort)"
+eq "DW3 another prompt's stay untracked" "?? .chirat/draft-reviews/demo.prompt-66
+?? .chirat/draft-reviews/demo.prompt-7
+?? .chirat/draft-reviews/demo.prompt-7.20261228-100000.err
+?? .chirat/draft-reviews/demo.prompt-7.20261228-100000.json
+?? docs/status/$today-demo.prompt-66.draft-review.md
+?? docs/status/$today-demo.prompt-7.draft-review.md" "$(git -C "$dw" status --porcelain -uall -- .chirat/draft-reviews docs/status | grep draft-review | LC_ALL=C sort)"
+
+# DW4 an unchanged draft review is not committed again; a changed record is
+"$rp" set "$dw/docs/plans/demo.prompt-6.md" status pending
+"$watch" --once >/dev/null 2>&1
+eq "DW4 nothing of the draft review in the second run log" "" "$(git -C "$dw" show --name-only --format= HEAD | grep draft-review)"
+dwrec demo.prompt-6 needs-changes main "$dwmain"
+"$rp" set "$dw/docs/plans/demo.prompt-6.md" status pending
+"$watch" --once >/dev/null 2>&1
+eq "DW4 a changed record goes with the next run log" ".chirat/draft-reviews/demo.prompt-6" "$(git -C "$dw" show --name-only --format= HEAD | grep draft-review)"
+
 # --- summary -------------------------------------------------------------
 
 echo

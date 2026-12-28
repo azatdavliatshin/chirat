@@ -55,6 +55,26 @@ session of your own. A prompt that is `done` with no `review_verdict:` at all
 had its review off, ran on a branch that does not exist, or was stopped during
 the review.
 
+**A draft review ends `failed`.** `chirat-prompt draft-review` exits 1 and
+its state line says `failed`: the
+session exited non-zero, wrote no `<status_dir>/*-<stem>.draft-review.md`
+after it started, or wrote one without a `Verdict: ready` / `Verdict: needs
+changes` line. The reason is the last line of
+`.chirat/draft-reviews/<stem>.<stamp>.err` (the session's own stderr is
+above it, its result in the `.json`; the notification names that `.err`).
+The record says `verdict=failed` until the next review. A refusal (exit 1,
+one line on stderr, no `claude` started) names its reason instead: the file
+is not a prompt in `<plans_dir>`, `repo:` is missing, `repos/<repo>` is not
+a clone or has no commit, the branch to read does not exist, or `claude` is
+not on `PATH`.
+
+**`draft-review: missing …/lib/notify.sh`.** `chirat-prompt` looks for the
+shared notification file at `lib/notify.sh` beside its own `bin/`, after
+resolving the symlink `chirat-watch install` made. A copy of
+`chirat-prompt` taken out of `plugin/` cannot find it: run the one in the
+clone (`chirat-watch install` links it) or the plugin's. Only
+`draft-review` needs the file; every other command works without it.
+
 **A workspace takes no new prompt right after a `done` run.** Its review is
 running and holds the lock; `chirat-watch status` shows `lock: claude <pid>
 alive` on the finished prompt. It ends with the second notification. A

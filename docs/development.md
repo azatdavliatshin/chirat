@@ -23,10 +23,12 @@ verified); a local run with another version can differ.
 ## Shared notification code
 
 `plugin/lib/notify.sh` holds the desktop notification code (`notify`,
-`notify_level`, `status_file_for`, `review_file_for`, `file_mtime`).
+`notify_level`, `status_file_for`, `review_file_for`,
+`draft_review_file_for`, `file_mtime`).
 `bin/chirat-watch` sources it from `plugin/lib/` of the clone it resolves
 through its symlink, and stops if the file is missing; `plugin/bin/chirat-prompt`
-is meant to source it too. It lives under `plugin/` because a plugin
+sources it from `../lib/` of its own resolved path, in `draft-review` only
+(every other command works without the file). It lives under `plugin/` because a plugin
 installed from the marketplace is a copy of `./plugin` with no `bin/` beside
 it. The file is only sourced: no shebang, not executable, first line
 `# shellcheck shell=bash`. Its contract with the script that sources it:

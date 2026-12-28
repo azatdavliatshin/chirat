@@ -62,6 +62,12 @@ that is all chirat does.
 1. In the planning chat, discuss the task and have the session write
    `docs/plans/<topic>.prompt-N.md` (new prompts as `draft` while
    `prompt_review: on`; you set `pending` after reading them).
+   Before that "go", a draft can be checked against the code it names:
+   `chirat-prompt draft-review docs/plans/<topic>.prompt-N.md` has a
+   read-only agent read it with the code at the commit it will build on,
+   and writes `docs/status/<date>-<topic>.draft-review.md` with a `ready` /
+   `needs changes` verdict ([prompts](prompts.md#reviewing-a-draft)). You
+   start it; the watcher never does.
 2. The watcher picks up a `pending` prompt and runs Claude Code on its
    branch in `repos/<repo>`, committing at the prompt's checkpoints.
 3. A status file appears in `docs/status/`; you hear back through a
@@ -91,6 +97,7 @@ that is all chirat does.
 | Step | Who |
 |---|---|
 | Discuss, decide, write the prompt | you and the planning session |
+| Check a draft against the code before "go", read-only, and report a verdict | `chirat-prompt draft-review`, when you run it, via the `prompt-reviewer` agent |
 | Hand the prompt to Claude Code, keep the run log, record completion state | the watcher |
 | Implement on a branch, commit at checkpoints, write the status file | Claude Code, via `/chirat:next` |
 | Review the finished branch, read-only, on another model, and report a verdict | the watcher, via the `reviewer` agent |

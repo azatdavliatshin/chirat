@@ -39,8 +39,10 @@
 # verdict first. The workspace stays locked (and counts toward
 # --max-parallel) until the review ends. If <ws> is a git repository, the run
 # log is then committed as `docs: run log <stem>` (.chirat/runs/,
-# .chirat/LATEST and .chirat/status.log, the prompt file and the review file;
-# never the lock; never pushed). One line per run goes to ~/.local/state/chirat/watch.log
+# .chirat/LATEST and .chirat/status.log, the prompt file and the review file,
+# and the prompt's own draft reviews — its *-<stem>.draft-review.md files,
+# .chirat/draft-reviews/<stem> and its .json / .err files; never the lock;
+# never pushed). One line per run goes to ~/.local/state/chirat/watch.log
 # ($XDG_STATE_HOME honoured) and to stdout:
 #
 #   <iso time> <tab> <ws> <tab> <file> <tab> <model> <tab> <exit> <tab> <seconds>
@@ -104,7 +106,10 @@
 #   status [ws…]  read-only report: watcher, tmux session, log, and per
 #                 workspace the queue, an `archive:` line when closed
 #                 prompts can be archived (`chirat-prompt archive --dry-run`
-#                 decides), the lock, the last run and a `next:` line (what
+#                 decides), a `drafts:` line naming each `draft` prompt with
+#                 the state of its draft review (`chirat-prompt
+#                 draft-review-state`: `(no review)`, `(fresh: ready)`,
+#                 `(stale: needs-changes, code moved)`, …), the lock, the last run and a `next:` line (what
 #                 the human does next); exit 1 when anything is STALE. A bare
 #                 name (`aat`) matches `*/aat`
 #   recover [--dry-run] [ws…]
@@ -348,11 +353,17 @@
 #   blocked   <stem> needs a decision → question at the top of <status file>
 #   failed    <stem> failed → <status file>, runs/<stem>.<stamp>.err
 #
+# `chirat-prompt draft-review` sends one more, with the same code (title
+# `chirat: draft review`, its own group `chirat:<ws>:draft`, so it never
+# replaces a run's): <stem> draft review: <verdict> → <draft review file>, or
+# for `failed` .chirat/draft-reviews/<stem>.<stamp>.err; notify=end sends it too.
+#
 # An interrupted run sends nothing after `started`.
 #
 # <status file> is the newest <status_dir>/*<stem>*.md modified since the run
 # started, relative to the workspace, or (no status file); a review file
-# (*.review.md, or the older *-review-<stem>.md) never counts as one. <review
+# (*.review.md, or the older *-review-<stem>.md) or a draft review
+# (*.draft-review.md) never counts as one. <review
 # file> is the newest review file modified since the review started. macOS only;
 # silently skipped elsewhere or with CHIRAT_NOTIFY=0. Sender, in order:
 # terminal-notifier 3.x (brew install terminal-notifier; `-group chirat:<ws>`
@@ -382,7 +393,8 @@
 # follows). CHIRAT_NOTIFY=0 turns all of them off and wins over notify=.
 #
 # Everything chirat writes for itself lives in <ws>/.chirat/ (runs/, LATEST,
-# status.log, lock/); everything a human reads stays under docs/. The optional
+# status.log, lock/, and draft-reviews/ — written by `chirat-prompt
+# draft-review`, never by the watcher); everything a human reads stays under docs/. The optional
 # <ws>/.chirat/config (`key=value` lines, `#` comments, no quotes; paths relative
 # to the workspace root) sets plans_dir (default docs/plans), status_dir
 # (default docs/status), default_branch (default main), default_branch.<repo>
@@ -391,8 +403,10 @@
 # `end`, see above; default all), review (`off`
 # turns the review after `done` off for every prompt without its own
 # `review:`; default on) and review_model (the reviewer's model for prompts
-# without `review_model:`; default opus, fable for opus prompts). Unknown keys
-# are ignored. A run log still at docs/status/runs is reported by status and doctor
+# without `review_model:`; default opus, fable for opus prompts) and
+# draft_review_model (the model of `chirat-prompt draft-review` for prompts
+# without `draft_review_model:`; default opus; the watcher does not read it).
+# Unknown keys are ignored. A run log still at docs/status/runs is reported by status and doctor
 # (`warn:`) and is not migrated.
 #
 # Needs bash, git, claude; jq is optional. macOS first (BSD date and stat),
@@ -981,15 +995,28 @@ wake_watcher() {
 # own prompt file when this run changed it (status, commit:, review_verdict:)
 # and the review file of its review, which the read-only reviewer cannot commit
 # itself (the skill commits the status file) — no other prompt, no other edit.
+# The prompt's own draft reviews (chirat-prompt draft-review) go along: its
+# <status_dir>/YYYY-MM-DD-<stem>.draft-review.md, .chirat/draft-reviews/<stem>
+# and .chirat/draft-reviews/<stem>.*.json / .err — never the whole directory,
+# another prompt's review may be running.
 # Failure (not a git workspace, nothing to commit) is ignored.
 commit_run_log() { # commit_run_log <ws> <stem> [<prompt rel path> [<review file rel path>]]
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || return 0
-  local paths=() p
+  local paths=() p sd
   for p in .chirat/runs .chirat/LATEST .chirat/status.log; do
     [ -e "$1/$p" ] && paths+=("$p")
   done
   for p in "${3:-}" "${4:-}"; do
     if [ -n "$p" ] && [ -n "$(git -C "$1" status --porcelain -- "$p" 2>/dev/null)" ]; then
+      paths+=("$p")
+    fi
+  done
+  sd=$(chirat_config "$1" status_dir docs/status 2>/dev/null)
+  for p in "$1/$sd"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-"$2".draft-review.md \
+    "$1/.chirat/draft-reviews/$2" "$1/.chirat/draft-reviews/$2".*.json "$1/.chirat/draft-reviews/$2".*.err; do
+    [ -f "$p" ] || continue
+    p=${p#"$1"/}
+    if [ -n "$(git -C "$1" status --porcelain -- "$p" 2>/dev/null)" ]; then
       paths+=("$p")
     fi
   done
@@ -1808,7 +1835,7 @@ held_reason() {
 # status_ws <ws>: one block; returns 1 when something in it is stale
 status_ws() {
   local ws=$1 p st rel state bad=0 f after n name line running=() lw pd lm
-  local l_done="" l_blocked="" l_failed="" l_running=""
+  local l_done="" l_blocked="" l_failed="" l_running="" l_draft="" ds dv dnote
   local cnt_pending=0 cnt_running=0 cnt_blocked=0 cnt_failed=0
   local nm_pending="" nm_running="" nm_blocked="" nm_failed=""
   echo "$ws"
@@ -1840,6 +1867,8 @@ status_ws() {
 " ;;
       done) l_done="$l_done$p
 " ;;
+      draft) l_draft="$l_draft$p
+" ;;
     esac
   done
   line="  queue:"
@@ -1853,6 +1882,27 @@ status_ws() {
   if [ "$n" != 0 ]; then
     [ "$n" = 1 ] && line="1 closed prompt" || line="$n closed prompts"
     echo "  archive: $line (chirat-prompt archive $ws)"
+  fi
+  # Drafts with the state of their draft review (chirat-prompt draft-review-state).
+  if [ -n "$l_draft" ]; then
+    line=""
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      name=${p##*/}
+      name=${name%.md}
+      ds=$("$chirat_prompt" draft-review-state "$p" 2>/dev/null) || ds=""
+      dnote=${ds##*"$tab"}
+      dv=${ds#*"$tab"}
+      dv=${dv%%"$tab"*}
+      ds=${ds%%"$tab"*}
+      case $ds in
+        '' | none) name="$name (no review)" ;;
+        failed) name="$name (failed${dnote:+, $dnote})" ;;
+        *) name="$name ($ds: $dv${dnote:+, $dnote})" ;;
+      esac
+      line="${line:+$line, }$name"
+    done <<<"$l_draft"
+    echo "  drafts: $line"
   fi
   echo "  notify: CHIRAT_NOTIFY=${CHIRAT_NOTIFY:-1} CHIRAT_NOTIFY_OPEN=${CHIRAT_NOTIFY_OPEN:-0} notify_open=$(chirat_config "$ws" notify_open "") notify=$(notify_level "$ws") (this shell's environment)"
 

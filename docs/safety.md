@@ -58,6 +58,38 @@ the prompt is `done` and nothing is lost, only the line is missing. A review
 whose process group cannot be stopped is handled like a run in the same
 state: it ends `interrupted-alive` and the lock is kept.
 
+## The draft review
+
+`chirat-prompt draft-review <file>` starts one headless session of the
+plugin's `prompt-reviewer` agent (`claude -p "Review draft <file> at <sha>"
+--agent chirat:prompt-reviewer --model …`), from the workspace root, with
+the permission mode of `CHIRAT_PERMISSION_MODE` (default `auto`),
+`--permission-prompts none`, the same `claude` login and the plugin's hook.
+Its tools are `Read`, `Grep`, `Glob`, `Bash`, `Write` (`Edit` and
+`NotebookEdit` disallowed). Its instructions allow Bash only for
+`git -C repos/<repo>` with `show`, `grep`, `ls-tree`, `rev-parse`, `log`,
+`diff` or `status`, reading the code at the commit it is given and never the
+working tree; no checkout, tests, build, network or redirection; one written
+file, the draft review in the status directory, never inside `repos/` and
+never the prompt. As with the branch reviewer, those limits are instructions
+to the model, not a sandbox. The command itself never writes to the prompt
+file; it writes the record and the session's `.json` / `.err` under
+`.chirat/draft-reviews/`, and nothing to `.chirat/LATEST`, `status.log` or
+`watch.log`.
+
+The command takes no lock: it runs in the foreground of your terminal and
+may run while the watcher runs a prompt of the same workspace. It shares
+with that run the subscription and its rate limits, the workspace's status
+directory (each writes its own file names) and the clone `repos/<repo>`,
+which the draft review only reads by revision, so a run switching branches
+does not change what it reads. A run's log commit takes along only that
+prompt's own draft-review files. Ctrl-C ends `claude` and the command; no
+record is written then.
+
+**Known limitation.** `chirat-watch tail` follows the newest transcript of
+the workspace; while a draft review runs beside a run, it may show the
+review instead of the run.
+
 ## Permissions
 
 The default is `auto`, because `acceptEdits` prefix rules cannot match

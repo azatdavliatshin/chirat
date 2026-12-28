@@ -13,6 +13,18 @@ All notable changes are listed here, in the
 - `notify=all | end` in `.chirat/config`: `end` sends only the last
   notification of a run. `chirat-watch status` shows the value in effect on
   its `notify:` line, `chirat-watch doctor <ws>` checks it.
+- `chirat-prompt draft-review <file> [--model <m>]`: a read-only
+  `prompt-reviewer` agent checks a draft prompt against the code it names
+  (at the commit it will build on) and writes
+  `<status_dir>/YYYY-MM-DD-<stem>.draft-review.md` with a `ready` /
+  `needs changes` verdict; the command keeps a record in
+  `.chirat/draft-reviews/` and sends a `chirat: draft review` notification.
+  Started by hand only; the prompt file is never written to.
+- `chirat-prompt draft-review-state <file>`: `none`, `fresh`, `stale` or
+  `failed`, with a `code moved` note. `chirat-watch status` shows it for
+  every `draft` prompt on a `drafts:` line.
+- `draft_review_model:` in a prompt and `draft_review_model=` in
+  `.chirat/config`.
 
 ### Changed
 

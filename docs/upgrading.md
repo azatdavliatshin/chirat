@@ -65,6 +65,9 @@ set `notify=end` in `.chirat/config`
 ([configuration](configuration.md#notifications)). Restart the watcher
 (`chirat-watch restart`) to pick it up.
 
+Draft reviews need nothing: a draft is reviewed only when you run
+`chirat-prompt draft-review` ([prompts](prompts.md#reviewing-a-draft)).
+
 ## From 0.4.x
 
 Nothing to do. `chirat-watch status` may show an `archive: N closed prompts`

@@ -13,6 +13,8 @@
 #                                             move closed prompts to <plans_dir>/archive/
 #   chirat-prompt default-branch <workspace> <repo>
 #                                             print the default branch of repos/<repo>
+#   chirat-prompt draft-review <file> [--model <m>]   review a draft against its code
+#   chirat-prompt draft-review-state <file>   print the state of <file>'s draft review
 #
 # A change of `status` by `set` appends one line to
 # <workspace>/.chirat/status.log (who called, so an unexpected flip can
@@ -83,6 +85,43 @@
 # pending or running. --dry-run moves nothing and creates nothing. Exit 1 when
 # anything was refused or a move failed (the others still move), else 0.
 #
+# `draft-review` has a read-only agent (chirat:prompt-reviewer) check one
+# prompt file directly in <plans_dir> (any status; never written to, not even
+# its mtime) against the code of repos/<repo> it names. Refused before claude
+# starts, one line on stderr and exit 1: not a prompt file in a workspace's
+# <plans_dir> (or archived); no `repo:`, repos/<repo> not a git repository or
+# without a commit; the revision to read does not exist; claude not on PATH.
+# The revision is the prompt's `after:` branch when it exists in repos/<repo>
+# and is not merged into <default_branch>, else <default_branch>; it is
+# resolved to a full sha once. Model: --model, else the prompt's
+# `draft_review_model:`, else draft_review_model= in the config, else opus.
+# It runs, from the workspace, in the foreground:
+#
+#   claude -p "Review draft <file rel> at <sha>" --agent chirat:prompt-reviewer
+#          --model <m> --permission-mode <mode> --permission-prompts none
+#          --output-format json
+#
+# (<mode> = $CHIRAT_PERMISSION_MODE, default auto) with stdout in
+# .chirat/draft-reviews/<stem>.<YYYYMMDD-HHMMSS>.json and stderr appended to
+# the matching .err. The agent writes <status_dir>/YYYY-MM-DD-<stem>.draft-review.md
+# (a second review on the same day replaces it); its last `Verdict:` line gives
+# `ready` or `needs-changes`; a non-zero exit, no such file modified since the
+# start, or no such line gives `failed` (the reason goes to the .err). The
+# record .chirat/draft-reviews/<stem> (key=value: prompt_sha, rev, code_sha,
+# verdict, file, model, time, run) is then written whole, replacing the earlier
+# one; stdout is the state line below; one desktop notification is sent (it
+# needs <this script's dir>/../lib/notify.sh, which only this command reads).
+# Exit 0 for `ready` and `needs-changes`, 1 for `failed`. No lock is taken;
+# nothing goes to LATEST, status.log or watch.log. Ctrl-C ends it without a
+# record.
+#
+# `draft-review-state` (read-only) prints `<state> <tab> <verdict> <tab> <file>
+# <tab> <note>`: state `none` (no record; the rest empty), `failed` (the
+# record's verdict), `stale` (the prompt's `git hash-object --no-filters` is no
+# longer the recorded prompt_sha), else `fresh`; note `code moved` when `rev`
+# no longer resolves to `code_sha` in repos/<repo> (code that moved never makes
+# a review stale). Exit 0 for a prompt file in a workspace's <plans_dir>.
+#
 # Optional <workspace>/.chirat/config (`key=value` lines, `#` comments, no
 # quotes): plans_dir (default docs/plans), default_branch (default main) and
 # default_branch.<repo> (the branch of the clone repos/<repo>, which wins over
@@ -91,13 +130,24 @@
 # the prompt's `repo:`; `default-branch` prints it without checking that the
 # branch or the clone exists. Paths are relative to the workspace root. Unknown
 # keys and empty values are ignored; a line without `=` is a warning on stderr.
+# `draft-review` also reads status_dir (default docs/status) and
+# draft_review_model (see above).
 
 set -euo pipefail
 unset CDPATH # `cd` must resolve against the working directory only, and print nothing
 export LC_ALL=C # byte-order suffix comparison and [a-z] without locale surprises
 
+# The real path of this script, through the symlinks `chirat-watch install`
+# makes; draft-review finds ../lib/notify.sh from it.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+chirat_prompt=$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)/${self##*/} || chirat_prompt=$self
+
 usage() {
-  sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '4,17p' "$chirat_prompt" | sed 's/^# \{0,1\}//' >&2
   exit 64
 }
 
@@ -596,6 +646,166 @@ cmd_next() {
   printf '%s\n' "$best"
 }
 
+# prompt_in_plans <file>: print the workspace when <file> is a prompt file
+# directly in that workspace's <plans_dir>; else print the reason on stderr
+# (`chirat-prompt: …`) and exit 1. Refusal 1 of draft-review and
+# draft-review-state.
+prompt_in_plans() {
+  local f=$1 pd ws
+  [ -f "$f" ] || die "no such file: $f"
+  if pd=$(archived_in "$f"); then die "$f is archived; move it back to $pd to review it"; fi
+  ws=$(find_ws "$f") || die "$f is not directly in a workspace's <plans_dir>"
+  parse_stem "$f" || die "$f: name does not match <topic>.prompt-<N><suffix>.md"
+  has_front_matter "$f" || die "no front matter: $f"
+  printf '%s\n' "$ws"
+}
+
+# record_get <record> <key>: the value of <key>= in a draft-review record
+record_get() {
+  sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -n 1
+}
+
+# draft_state <ws> <file>: the state line of draft-review-state
+draft_state() {
+  local ws=$1 f=$2 stem rec st verdict file note="" rev code repo cur
+  stem=${f##*/}
+  stem=${stem%.md}
+  rec=$ws/.chirat/draft-reviews/$stem
+  if [ ! -f "$rec" ]; then
+    printf 'none\t\t\t\n'
+    return 0
+  fi
+  verdict=$(record_get "$rec" verdict)
+  file=$(record_get "$rec" file)
+  rev=$(record_get "$rec" rev)
+  code=$(record_get "$rec" code_sha)
+  if [ "$verdict" = failed ]; then
+    st=failed
+  elif [ "$(git hash-object --no-filters -- "$f" 2>/dev/null)" != "$(record_get "$rec" prompt_sha)" ]; then
+    st=stale
+  else
+    st=fresh
+  fi
+  repo=$(cmd_get "$f" repo 2>/dev/null) || repo=""
+  cur=""
+  if [ -n "$repo" ] && [ -n "$rev" ]; then
+    cur=$(git -C "$ws/repos/$repo" rev-parse --verify -q "refs/heads/$rev^{commit}" 2>/dev/null) || cur=""
+  fi
+  [ -n "$code" ] && [ "$cur" = "$code" ] || note="code moved"
+  printf '%s\t%s\t%s\t%s\n' "$st" "$verdict" "$file" "$note"
+}
+
+cmd_draft_review_state() {
+  local ws
+  ws=$(prompt_in_plans "$1") || exit 1
+  draft_state "$ws" "$1"
+}
+
+# draft_verdict <review file>: the last `Verdict:` line as ready, needs-changes
+# or failed (anything else, or none) — read as chirat-watch's verdict_of reads
+# a review's
+draft_verdict() {
+  local v
+  v=$(tr -d '*_`' <"$1" 2>/dev/null | sed -n 's/^[[:space:]]*Verdict:[[:space:]]*//p' | tail -n 1 | tr '[:upper:]' '[:lower:]')
+  v=${v%"${v##*[![:space:].]}"}
+  case $v in
+    ready) echo ready ;;
+    'needs changes') echo needs-changes ;;
+    *) echo failed ;;
+  esac
+}
+
+# cmd_draft_review <file> [--model <m>]: rules in the header.
+cmd_draft_review() {
+  local file="" model="" ws pd sd rel stem repo r top rdir after db rev sha m mode
+  local stamp run dir t0 rc=0 rf verdict reason="" psha rec tmp lib
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; shift ;;
+      -*) usage ;;
+      *) [ -z "$file" ] || usage; file=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] || usage
+  # Only this command needs the shared notification file.
+  lib=$(dirname "$(dirname "$chirat_prompt")")/lib/notify.sh
+  [ -f "$lib" ] || die "draft-review: missing $lib (looked for lib/notify.sh beside the bin/ that holds chirat-prompt)"
+  # shellcheck source-path=SCRIPTDIR/.. source=lib/notify.sh
+  . "$lib"
+
+  # 1. a prompt file in a workspace's <plans_dir>
+  ws=$(prompt_in_plans "$file") || exit 1
+  pd=$(chirat_config "$ws" plans_dir docs/plans 2>/dev/null)
+  sd=$(chirat_config "$ws" status_dir docs/status 2>/dev/null)
+  stem=${file##*/}
+  stem=${stem%.md}
+  rel=$pd/$stem.md
+  # 2. the clone
+  repo=$(cmd_get "$file" repo 2>/dev/null) || repo=""
+  [ -n "$repo" ] || die "$rel: no repo:"
+  r=$ws/repos/$repo
+  rdir=$(cd "$r" 2>/dev/null && pwd -P) || rdir=""
+  top=$(git -C "$r" rev-parse --show-toplevel 2>/dev/null) || top=""
+  top=$(cd "$top" 2>/dev/null && pwd -P) || top=""
+  [ -n "$rdir" ] && [ "$top" = "$rdir" ] || die "repos/$repo is not a git repository"
+  [ -n "$(git -C "$r" rev-list -n 1 --all 2>/dev/null)" ] || die "repos/$repo has no commit"
+  # 3. the revision: an unmerged after: branch, else the default branch
+  db=$(default_branch "$ws" "$repo" 2>/dev/null)
+  rev=$db
+  after=$(cmd_get "$file" after 2>/dev/null) || after=""
+  if [ -n "$after" ] && git -C "$r" rev-parse --verify -q "refs/heads/$after^{commit}" >/dev/null 2>&1 &&
+    ! git -C "$r" merge-base --is-ancestor "refs/heads/$after" "refs/heads/$db" 2>/dev/null; then
+    rev=$after
+  fi
+  sha=$(git -C "$r" rev-parse --verify -q "refs/heads/$rev^{commit}" 2>/dev/null) || sha=""
+  [ -n "$sha" ] || die "branch $rev not found in repos/$repo"
+  # 4. claude
+  command -v claude >/dev/null 2>&1 || die "claude not found on PATH"
+
+  m=$model
+  [ -n "$m" ] || { m=$(cmd_get "$file" draft_review_model 2>/dev/null) || m=""; }
+  [ -n "$m" ] || m=$(chirat_config "$ws" draft_review_model opus 2>/dev/null)
+  mode=${CHIRAT_PERMISSION_MODE:-auto}
+  psha=$(git hash-object --no-filters -- "$file")
+  stamp=$(date +%Y%m%d-%H%M%S)
+  run=$stem.$stamp
+  dir=$ws/.chirat/draft-reviews
+  mkdir -p "$dir"
+  t0=$(date +%s)
+  # The subshell changes into the workspace; claude's exit status must not end
+  # this script (set -e) before the record is written.
+  (
+    cd "$ws" &&
+      claude -p "Review draft $rel at $sha" --agent chirat:prompt-reviewer --model "$m" \
+        --permission-mode "$mode" --permission-prompts none --output-format json \
+        </dev/null >".chirat/draft-reviews/$run.json" 2>>".chirat/draft-reviews/$run.err"
+  ) || rc=$?
+
+  rf=$(draft_review_file_for "$ws" "$stem" "$t0")
+  if [ "$rc" != 0 ]; then
+    verdict=failed reason="claude exited $rc"
+  elif [ -z "$rf" ]; then
+    verdict=failed reason="no $sd/*-$stem.draft-review.md written since the review started"
+  else
+    verdict=$(draft_verdict "$ws/$rf")
+    [ "$verdict" != failed ] || reason="no 'Verdict: ready | needs changes' line in $rf"
+  fi
+  [ -z "$reason" ] || printf 'chirat-prompt draft-review: failed: %s\n' "$reason" >>"$dir/$run.err"
+
+  # The record, written whole (a reader or a commit never sees half of it).
+  rec=$dir/$stem
+  tmp=$(mktemp "$dir/.$stem.XXXXXX")
+  printf '%s\n' "prompt_sha=$psha" "rev=$rev" "code_sha=$sha" "verdict=$verdict" "file=$rf" \
+    "model=$m" "time=$(date +%Y-%m-%dT%H:%M:%S%z)" "run=$run" >"$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$rec"
+
+  draft_state "$ws" "$file"
+  notify "$ws" "$stem" draft-review "$t0" "$run" "$verdict" || true
+  [ "$verdict" != failed ]
+}
+
 [ $# -ge 1 ] || usage
 case $1 in
   get) [ $# -eq 3 ] || usage; cmd_get "$2" "$3" ;;
@@ -607,6 +817,8 @@ case $1 in
   lint) [ $# -eq 2 ] || usage; cmd_lint "$2" ;;
   archive) [ $# -ge 2 ] || usage; shift; cmd_archive "$@" ;;
   default-branch) [ $# -eq 3 ] || usage; default_branch "$2" "$3" ;;
+  draft-review) [ $# -ge 2 ] || usage; shift; cmd_draft_review "$@" ;;
+  draft-review-state) [ $# -eq 2 ] || usage; cmd_draft_review_state "$2" ;;
   -h | --help) usage ;;
   *) usage ;;
 esac

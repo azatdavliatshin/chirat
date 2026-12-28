@@ -41,6 +41,7 @@ text after a value is part of the value.
 | `notify` | `all` | which notifications are sent: `all`, or `end` for only the last one of a run (see [Notifications](#notifications)); any other value means `all` |
 | `review` | on | `off` turns the [automatic review](workflow.md#models-and-reviews) after `done` off for every prompt that has no `review:` key of its own; any other value means on |
 | `review_model` | empty | the reviewer's model for prompts without `review_model:`; empty means `opus`, or `fable` for a prompt whose `model:` is `opus` |
+| `draft_review_model` | empty | the model of a [draft review](prompts.md#reviewing-a-draft) for prompts without `draft_review_model:`; empty means `opus`; `--model` wins. The watcher does not read it |
 
 The config is read per run; no restart is needed. The
 [archive](prompts.md#archive) of closed prompts is always
@@ -111,6 +112,8 @@ repository's build and test commands to `permissions.allow`; under the
 | `<plans_dir>/<topic>.prompt-N.md` | committed | the prompt; its `status` flip, `commit:` and `review_verdict:` are part of the run log commit |
 | `<status_dir>/YYYY-MM-DD-<topic>.review.md` | committed | the review of a `done` run, committed with the run log |
 | `.chirat/status.log` | committed | every `status` change made by `chirat-prompt set` |
+| `.chirat/draft-reviews/` | committed | written by `chirat-prompt draft-review`, never by the watcher: the record `<stem>` of a prompt's last draft review, and `<stem>.<YYYYMMDD-HHMMSS>.json` / `.err` per review. Committed with that prompt's run log, file by file, never as a whole directory |
+| `<status_dir>/YYYY-MM-DD-<stem>.draft-review.md` | committed | a [draft review](prompts.md#reviewing-a-draft), committed with the prompt's run log; never taken for its status file |
 | `.chirat/lock/` | ignored | the lock of the run in progress, held through its review: `watcher.pid`, `runner.pid` (the run's own process), `claude.pid` (the review's session while it runs), `prompt`, `run`, `started` |
 | `.chirat/review/` | ignored | diffs the planning chat renders for review |
 | `repos/`, `.claude/`, `.DS_Store` | ignored | clones, local settings |
@@ -171,6 +174,15 @@ no `chirat: started`, and no `chirat: done` when a review starts — the
 `chirat: review` one follows. A `done` with no review (review off, or no
 branch head), `blocked` and `failed` are sent as before. `notify=all` (the
 default; any other value counts as `all`) sends everything.
+
+`chirat-prompt draft-review` sends one more when it ends, titled
+`chirat: draft review`: `<stem> draft review: <verdict> → <draft review
+file>`, or for `failed` the review's `.chirat/draft-reviews/<stem>.<stamp>.err`.
+It has its own group, `chirat:<ws name>:draft`, so it never replaces the
+notification of a run in the same workspace, and it is sent with
+`notify=end` too (it is the last step of its command). `CHIRAT_NOTIFY=0`
+turns it off; with `CHIRAT_NOTIFY_OPEN=1` a click opens the draft review;
+what `terminal-notifier` prints goes to that review's `.err`.
 
 A stop during the review sends no `chirat: review`. Two gaps, known: a run
 that is interrupted (a stop, a signal) sends nothing after `chirat: started`;

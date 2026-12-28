@@ -23,8 +23,9 @@ is asked to carry out.
 |---|---|---|
 | `model` | `sonnet` \| `opus` \| `fable` | model the watcher passes to `claude` (`sonnet` if absent) |
 | `review_model` | a model name | optional; the model of the [automatic review](workflow.md#models-and-reviews) after `done`, chosen by the planning side per prompt the way it chooses `model:` — normally a different model, a stronger one for risky changes — with a one-line reason in the body (`Review: fable — …`). Without it: `review_model=` in the [config](configuration.md#workspace-config), else `opus` (`fable` when `model:` is `opus`). `chirat-prompt lint` warns when it equals `model:` |
+| `draft_review_model` | a model name | optional; the model of a [draft review](#reviewing-a-draft) (`chirat-prompt draft-review`). Without it: `draft_review_model=` in the [config](configuration.md#workspace-config), else `opus`; `--model` on the command line wins over both |
 | `review` | `off` | optional; no automatic review for this prompt (for example release bookkeeping), with the reason in the body. Any other value means on and wins over `review=off` in the config |
-| `status` | `pending` \| `running` \| `blocked` \| `done` \| `failed` | queue state; only `pending` is picked up |
+| `status` | `draft` \| `pending` \| `running` \| `blocked` \| `done` \| `failed` | queue state; only `pending` is picked up. `draft` is never picked up: set `pending` to queue it |
 | `repo` | folder under `repos/` | required |
 | `branch` | branch name | required |
 | `worktree` | suffix | optional; work in `repos/<repo>-<suffix>` |
@@ -81,6 +82,63 @@ dependent prompt; it is then released by the `done` status alone (checked
 before the branch is looked at, so it also covers a squash-merged branch that
 still exists), with a warning on every check and on the run that it does not
 prove a merge.
+
+## Reviewing a draft
+
+Before "go", a draft can be checked against the code it names:
+
+```bash
+chirat-prompt draft-review docs/plans/<topic>.prompt-N.md [--model <m>]
+```
+
+It runs in the foreground, in a terminal, and starts one `claude -p` with
+the read-only agent `chirat:prompt-reviewer`. The command never writes to
+the prompt file (any `status:` is accepted), takes no lock and may run
+while the watcher runs a prompt of the same workspace. The watcher never
+starts a draft review by itself.
+
+The code read is `repos/<repo>` at one commit, resolved once before
+`claude` starts: the prompt's `after:` branch when it exists and is not yet
+merged into the default branch, otherwise the default branch. An `after:`
+that names no existing branch is not refused — the default branch is read,
+and the reviewer's front-matter check is where the typo shows.
+
+The reviewer reads the draft, its plan (`<plans_dir>/<topic>.md`, when
+there is one), the workspace `CLAUDE.md`, and the code **by revision only**
+(`git show <sha>:<path>`, `git grep <sha>`, `git ls-tree <sha>` — never the
+working tree, which a run may have left on another branch). It checks, in
+this order: (a) facts — every file, function, command, flag, config key and
+line the draft names exists at that commit and behaves as described;
+(b) scope — one theme, out of scope stated, nothing against the plan or the
+hard rules of `CLAUDE.md`; (c) done criteria that a test or a command can
+check; (d) front matter (`model`, `status`, `repo`, `branch`, `after`,
+`review_model`); (e) the size of one run. It writes
+`<status_dir>/YYYY-MM-DD-<stem>.draft-review.md` with a findings table and
+`Verdict: ready` or `Verdict: needs changes`. A second review on the same
+day replaces that day's file.
+
+The command then writes the record `.chirat/draft-reviews/<stem>` (the
+hash of the prompt file taken before the review, the branch and commit
+read, the verdict, the review file, the model, the time, the run) and
+prints the state line, the same line as
+
+```bash
+chirat-prompt draft-review-state docs/plans/<topic>.prompt-N.md
+```
+
+`<state> <tab> <verdict> <tab> <review file> <tab> <note>`:
+
+| State | Meaning |
+|---|---|
+| `none` | never reviewed (the other fields are empty) |
+| `fresh` | reviewed, and the prompt file is byte for byte what was reviewed |
+| `stale` | the prompt file changed after its review |
+| `failed` | the last review gave no verdict (see [troubleshooting](troubleshooting.md)) |
+
+The note `code moved` says that the branch read has moved on (or is gone)
+since the review. Code that moved never makes a review `stale`: only an
+edited draft does. `chirat-watch status` shows the state of every `draft`
+prompt on its `drafts:` line.
 
 ## Archive
 

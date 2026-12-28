@@ -725,6 +725,394 @@ eq "A9 released lock (sticky bit): the prompt moves" "$xpd/l.prompt-13.md" "$("$
 chmod -t "$xws/.chirat/lock"
 rm -rf "$xws/.chirat/lock"
 
+# --- draft-review, draft-review-state (DR1–DR15) -----------------------------
+# A fake claude (argv and $PWD to $FAKE_DR_ARGV, one line per call to
+# $FAKE_DR_CALLS) writes <status_dir>/<today>-<stem>.draft-review.md with the
+# verdict of the prompt body's `fake-draft:` line — `ready` (also without the
+# line), `needs changes`, `none` (no file), `junk` (a file without a Verdict:
+# line), `exit N` (no file, exit N). Fake osascript and terminal-notifier
+# record their arguments; no real claude and no real notifier is reached.
+
+drbin=$tmp/drbin
+mkdir -p "$drbin" "$tmp/drtn"
+cat >"$drbin/claude" <<'EOF'
+#!/usr/bin/env bash
+set -u
+{ printf '%s\n' "$@"; echo "PWD=$PWD"; } >"$FAKE_DR_ARGV"
+echo call >>"$FAKE_DR_CALLS"
+rel=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) rel=${2#Review draft }; rel=${rel% at *}; shift 2 ;;
+    *) shift ;;
+  esac
+done
+echo '{"result":"draft review"}'
+echo "fake draft stderr" >&2
+sd=$(sed -n 's/^status_dir=//p' .chirat/config 2>/dev/null | tail -n 1)
+stem=${rel##*/}
+stem=${stem%.md}
+out=${sd:-docs/status}/$(date +%Y-%m-%d)-$stem.draft-review.md
+fr=$(sed -n 's/^fake-draft: //p' "$rel" 2>/dev/null | tail -n 1)
+case $fr in
+  none) exit 0 ;;
+  exit\ *) exit "${fr#exit }" ;;
+  junk) printf '# Draft review\n\nno verdict here\n' >"$out"; exit 0 ;;
+  '') fr=ready ;;
+esac
+printf '# Draft review %s\n\n| id | severity | where | what | why |\n|---|---|---|---|---|\n\nVerdict: %s\n' "$stem" "$fr" >"$out"
+EOF
+cat >"$drbin/osascript" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE_DR_OSA"
+EOF
+cat >"$tmp/drtn/terminal-notifier" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE_DR_TN"
+EOF
+chmod +x "$drbin/claude" "$drbin/osascript" "$tmp/drtn/terminal-notifier"
+# PATH without this machine's claude and terminal-notifier
+dr_path=""
+IFS=: read -ra _pd <<<"$PATH"
+for _d in "${_pd[@]}"; do
+  [ -x "$_d/claude" ] || [ -x "$_d/terminal-notifier" ] || dr_path="${dr_path:+$dr_path:}$_d"
+done
+export FAKE_DR_ARGV=$tmp/dr.argv FAKE_DR_CALLS=$tmp/dr.calls FAKE_DR_OSA=$tmp/dr.osa FAKE_DR_TN=$tmp/dr.tn
+today=$(date +%Y-%m-%d)
+
+dws=$tmp/dr
+mkdir -p "$dws"/docs/{plans,status} "$dws/repos"
+dgit() { git -C "$1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "${@:2}"; }
+git init -q -b main "$dws/repos/demo"
+dgit "$dws/repos/demo" commit -q --allow-empty -m init
+git init -q "$dws"
+dws_p=$(cd "$dws" && pwd -P) # the workspace as chirat-prompt finds it (symlinks resolved)
+dprompt() { # dprompt <name> [key: value | fake-draft: …]…: a draft in $dws
+  local f=$dws/docs/plans/$1 l
+  shift
+  {
+    printf '%s\n' '---' 'model: opus' 'status: draft' 'repo: demo' 'branch: feat/dr'
+    for l in "$@"; do case $l in fake-draft:*) ;; *) printf '%s\n' "$l" ;; esac; done
+    printf '%s\n' '---' '# a draft'
+    for l in "$@"; do case $l in fake-draft:*) printf '%s\n' "$l" ;; esac; done
+  } >"$f"
+}
+# dr <args…>: chirat-prompt with the fakes on PATH; stdout in $tmp/dr.out,
+# stderr in $tmp/dr.err, exit status in $dr_rc
+dr() {
+  dr_rc=0
+  PATH=$drbin:$dr_path CHIRAT_NOTIFY_ACTIVATE='' "$rp" "$@" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+}
+dcalls() { if [ -f "$FAKE_DR_CALLS" ]; then wc -l <"$FAKE_DR_CALLS" | tr -d ' '; else echo 0; fi; }
+drec() { sed -n "s/^$2=//p" "$dws/.chirat/draft-reviews/$1" 2>/dev/null; }
+absent_f() { if [ -e "$2" ]; then ko "$1" "$2 exists"; else ok "$1"; fi; }
+dmain=$(git -C "$dws/repos/demo" rev-parse main)
+t=$'\t'
+
+# DR1 the happy path
+dprompt dr.prompt-1.md
+df=$dws/docs/plans/dr.prompt-1.md
+touch -t 202601010000 "$df"
+dsum=$(cksum <"$df")
+dmt=$(stat -c %Y "$df" 2>/dev/null || stat -f %m "$df")
+dhash=$(git hash-object --no-filters "$df")
+rm -f "${FAKE_DR_TN:?}" "${FAKE_DR_OSA:?}" "${FAKE_DR_CALLS:?}"
+PATH=$tmp/drtn:$drbin:$dr_path CHIRAT_NOTIFY_ACTIVATE='' "$rp" draft-review "$df" >"$tmp/dr.out" 2>"$tmp/dr.err"
+eq "DR1 exit 0" 0 $?
+dfile=docs/status/$today-dr.prompt-1.draft-review.md
+eq "DR1 stdout: the state line and nothing else" "fresh${t}ready${t}$dfile$t" "$(cat "$tmp/dr.out")"
+eq "DR1 stderr is empty" "" "$(cat "$tmp/dr.err")"
+eq "DR1 claude called once" 1 "$(dcalls)"
+eq "DR1 claude's arguments and working directory" "-p
+Review draft docs/plans/dr.prompt-1.md at $dmain
+--agent
+chirat:prompt-reviewer
+--model
+opus
+--permission-mode
+auto
+--permission-prompts
+none
+--output-format
+json
+PWD=$dws_p" "$(cat "$FAKE_DR_ARGV")"
+eq "DR1 the record's keys, in order" "prompt_sha rev code_sha verdict file model time run" "$(sed 's/=.*//' "$dws/.chirat/draft-reviews/dr.prompt-1" | tr '\n' ' ' | sed 's/ $//')"
+eq "DR1 prompt_sha" "$dhash" "$(drec dr.prompt-1 prompt_sha)"
+eq "DR1 rev" main "$(drec dr.prompt-1 rev)"
+eq "DR1 code_sha" "$dmain" "$(drec dr.prompt-1 code_sha)"
+eq "DR1 verdict" ready "$(drec dr.prompt-1 verdict)"
+eq "DR1 file" "$dfile" "$(drec dr.prompt-1 file)"
+eq "DR1 model" opus "$(drec dr.prompt-1 model)"
+if [[ $(drec dr.prompt-1 time) =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4}$ ]]; then ok "DR1 time is ISO"; else ko "DR1 time is ISO" "$(drec dr.prompt-1 time)"; fi
+drun=$(drec dr.prompt-1 run)
+if [[ $drun =~ ^dr\.prompt-1\.[0-9]{8}-[0-9]{6}$ ]]; then ok "DR1 run is <stem>.<stamp>"; else ko "DR1 run is <stem>.<stamp>" "$drun"; fi
+eq "DR1 the .json holds claude's stdout" '{"result":"draft review"}' "$(cat "$dws/.chirat/draft-reviews/$drun.json")"
+eq "DR1 the .err holds claude's stderr" "fake draft stderr" "$(cat "$dws/.chirat/draft-reviews/$drun.err")"
+eq "DR1 nothing under .chirat/ but draft-reviews/" "draft-reviews" "$(ls "$dws/.chirat")"
+eq "DR1 one notification" 1 "$(grep -c '^-title$' "$FAKE_DR_TN")"
+eq "DR1 its title" "chirat: draft review" "$(sed -n '/^-title$/{n;p;}' "$FAKE_DR_TN")"
+eq "DR1 its text" "dr.prompt-1 draft review: ready → $dfile" "$(sed -n '/^-message$/{n;p;}' "$FAKE_DR_TN")"
+eq "DR1 its group" "chirat:dr:draft" "$(sed -n '/^-group$/{n;p;}' "$FAKE_DR_TN")"
+absent_f "DR1 osascript not used beside terminal-notifier" "$FAKE_DR_OSA"
+
+# DR2 the prompt file is not written to
+eq "DR2 the prompt is byte for byte the same" "$dsum" "$(cksum <"$df")"
+eq "DR2 its mtime is unchanged" "$dmt" "$(stat -c %Y "$df" 2>/dev/null || stat -f %m "$df")"
+eq "DR2 status stays draft" draft "$("$rp" get "$df" status)"
+
+# DR3 needs changes
+dprompt dr.prompt-1.md 'fake-draft: needs changes'
+dr draft-review "$df"
+eq "DR3 needs changes: exit 0" 0 "$dr_rc"
+eq "DR3 the record" needs-changes "$(drec dr.prompt-1 verdict)"
+eq "DR3 the line" "fresh${t}needs-changes${t}$dfile$t" "$(cat "$tmp/dr.out")"
+eq "DR3 osascript text" "display notification \"dr.prompt-1 draft review: needs-changes → $dfile\" with title \"chirat: draft review\" subtitle \"dr\"" "$(sed -n 2p "$FAKE_DR_OSA")"
+CHIRAT_PERMISSION_MODE=acceptEdits dr draft-review "$df"
+eq "DR3 CHIRAT_PERMISSION_MODE is passed on" acceptEdits "$(sed -n '/^--permission-mode$/{n;p;}' "$FAKE_DR_ARGV")"
+
+# DR4 failed: no file, a file without a verdict, a non-zero exit
+for dcase in none junk 'exit 3'; do
+  find "$dws/docs/status" -name '*.draft-review.md' -exec rm -f {} +
+  dprompt dr.prompt-1.md "fake-draft: $dcase"
+  dr draft-review "$df"
+  eq "DR4 $dcase: exit 1" 1 "$dr_rc"
+  eq "DR4 $dcase: verdict=failed in the record" failed "$(drec dr.prompt-1 verdict)"
+  drun=$(drec dr.prompt-1 run)
+  case $dcase in
+    none) dreason="chirat-prompt draft-review: failed: no docs/status/*-dr.prompt-1.draft-review.md written since the review started"; dwant="" ;;
+    junk) dreason="chirat-prompt draft-review: failed: no 'Verdict: ready | needs changes' line in $dfile"; dwant=$dfile ;;
+    *) dreason="chirat-prompt draft-review: failed: claude exited 3"; dwant="" ;;
+  esac
+  eq "DR4 $dcase: the reason in the .err" "$dreason" "$(tail -n 1 "$dws/.chirat/draft-reviews/$drun.err")"
+  eq "DR4 $dcase: the line" "failed${t}failed${t}$dwant$t" "$(cat "$tmp/dr.out")"
+  eq "DR4 $dcase: the notification names the .err" "display notification \"dr.prompt-1 draft review: failed → .chirat/draft-reviews/$drun.err\" with title \"chirat: draft review\" subtitle \"dr\"" "$(tail -n 1 "$FAKE_DR_OSA")"
+done
+dr draft-review-state "$df"
+eq "DR4 state after a failed review" "failed${t}failed${t}$t" "$(cat "$tmp/dr.out")"
+# A review file from before the start does not count.
+dprompt dr.prompt-1.md 'fake-draft: none'
+printf 'Verdict: ready\n' >"$dws/$dfile"
+touch -t 202001010000 "$dws/$dfile"
+dr draft-review "$df"
+eq "DR4 an older review file does not count" "1 failed" "$dr_rc $(drec dr.prompt-1 verdict)"
+rm -f "${dws:?}/${dfile:?}"
+
+# DR5 model: --model > the prompt's key > the config key > opus
+dprompt dr.prompt-1.md
+dr draft-review "$df"
+eq "DR5 default opus" opus "$(sed -n '/^--model$/{n;p;}' "$FAKE_DR_ARGV")"
+mkdir -p "$dws/.chirat"
+printf 'draft_review_model=sonnet\n' >"$dws/.chirat/config"
+dr draft-review "$df"
+eq "DR5 the config key" sonnet "$(sed -n '/^--model$/{n;p;}' "$FAKE_DR_ARGV")"
+dprompt dr.prompt-1.md 'draft_review_model: fable'
+dr draft-review "$df"
+eq "DR5 the prompt's key over the config's" fable "$(sed -n '/^--model$/{n;p;}' "$FAKE_DR_ARGV")"
+dr draft-review "$df" --model haiku
+eq "DR5 --model over the prompt's key" haiku "$(sed -n '/^--model$/{n;p;}' "$FAKE_DR_ARGV")"
+eq "DR5 ... and recorded" haiku "$(drec dr.prompt-1 model)"
+dr draft-review --model sonnet "$df"
+eq "DR5 --model before the file" sonnet "$(sed -n '/^--model$/{n;p;}' "$FAKE_DR_ARGV")"
+dr draft-review "$df" --model
+eq "DR5 --model without a value is a usage error" 64 "$dr_rc"
+rm -f "${dws:?}/.chirat/config"
+
+# DR6 the revision
+dgit "$dws/repos/demo" branch feat/base
+dgit "$dws/repos/demo" checkout -q feat/base
+dgit "$dws/repos/demo" commit -q --allow-empty -m base
+dgit "$dws/repos/demo" checkout -q main
+dbase=$(git -C "$dws/repos/demo" rev-parse feat/base)
+dprompt dr.prompt-1.md 'after: feat/base'
+dr draft-review "$df"
+eq "DR6 an unmerged after: branch is read" "feat/base $dbase" "$(drec dr.prompt-1 rev) $(drec dr.prompt-1 code_sha)"
+eq "DR6 ... and passed on" "Review draft docs/plans/dr.prompt-1.md at $dbase" "$(sed -n '/^-p$/{n;p;}' "$FAKE_DR_ARGV")"
+dgit "$dws/repos/demo" branch feat/merged main
+dprompt dr.prompt-1.md 'after: feat/merged'
+dr draft-review "$df"
+eq "DR6 a merged after: branch → the default branch" "main $dmain" "$(drec dr.prompt-1 rev) $(drec dr.prompt-1 code_sha)"
+dprompt dr.prompt-1.md 'after: feat/nowhere'
+dr draft-review "$df"
+eq "DR6 an after: branch that does not exist → the default branch, no refusal" "0 main $dmain" "$dr_rc $(drec dr.prompt-1 rev) $(drec dr.prompt-1 code_sha)"
+printf 'default_branch.demo=feat/base\n' >"$dws/.chirat/config"
+dprompt dr.prompt-1.md
+dr draft-review "$df"
+eq "DR6 the default branch resolved for the repo" "feat/base $dbase" "$(drec dr.prompt-1 rev) $(drec dr.prompt-1 code_sha)"
+rm -f "${dws:?}/.chirat/config"
+
+# DR7 refusals, before claude starts: one line on stderr, exit 1, no call
+drefuse() { # drefuse <name> <expected stderr> <args…>
+  local n=$1 want=$2 before
+  shift 2
+  before=$(dcalls)
+  dr "$@"
+  eq "DR7 $n: exit 1" 1 "$dr_rc"
+  eq "DR7 $n: the reason" "$want" "$(cat "$tmp/dr.err")"
+  eq "DR7 $n: claude not called" "$before" "$(dcalls)"
+}
+drefuse "no such file" "chirat-prompt: no such file: $dws/docs/plans/nope.prompt-1.md" draft-review "$dws/docs/plans/nope.prompt-1.md"
+cp "$df" "$tmp/out.prompt-1.md"
+drefuse "outside a workspace" "chirat-prompt: $tmp/out.prompt-1.md is not directly in a workspace's <plans_dir>" draft-review "$tmp/out.prompt-1.md"
+mkdir -p "$dws/docs/plans/archive"
+cp "$df" "$dws/docs/plans/archive/old.prompt-1.md"
+drefuse "archived" "chirat-prompt: $dws/docs/plans/archive/old.prompt-1.md is archived; move it back to docs/plans to review it" draft-review "$dws/docs/plans/archive/old.prompt-1.md"
+rm -f "${dws:?}/docs/plans/archive/old.prompt-1.md"
+rmdir "$dws/docs/plans/archive"
+cp "$df" "$dws/docs/plans/notes.md"
+drefuse "a name that is not a prompt's" "chirat-prompt: $dws/docs/plans/notes.md: name does not match <topic>.prompt-<N><suffix>.md" draft-review "$dws/docs/plans/notes.md"
+rm -f "${dws:?}/docs/plans/notes.md"
+printf '%s\n' '---' 'status: draft' 'branch: feat/dr' '---' >"$dws/docs/plans/dr.prompt-2.md"
+drefuse "no repo:" "chirat-prompt: docs/plans/dr.prompt-2.md: no repo:" draft-review "$dws/docs/plans/dr.prompt-2.md"
+mkdir -p "$dws/repos/plain"
+printf '%s\n' '---' 'status: draft' 'repo: plain' '---' >"$dws/docs/plans/dr.prompt-2.md"
+drefuse "a plain folder inside a git workspace" "chirat-prompt: repos/plain is not a git repository" draft-review "$dws/docs/plans/dr.prompt-2.md"
+printf '%s\n' '---' 'status: draft' 'repo: missing' '---' >"$dws/docs/plans/dr.prompt-2.md"
+drefuse "no clone" "chirat-prompt: repos/missing is not a git repository" draft-review "$dws/docs/plans/dr.prompt-2.md"
+git init -q -b main "$dws/repos/empty"
+printf '%s\n' '---' 'status: draft' 'repo: empty' '---' >"$dws/docs/plans/dr.prompt-2.md"
+drefuse "no commit" "chirat-prompt: repos/empty has no commit" draft-review "$dws/docs/plans/dr.prompt-2.md"
+rm -f "${dws:?}/docs/plans/dr.prompt-2.md"
+printf 'default_branch=trunk\n' >"$dws/.chirat/config"
+drefuse "the revision does not exist" "chirat-prompt: branch trunk not found in repos/demo" draft-review "$df"
+rm -f "${dws:?}/.chirat/config"
+before=$(dcalls)
+dr_rc=0
+PATH=$dr_path "$rp" draft-review "$df" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+eq "DR7 claude not on PATH: exit 1" 1 "$dr_rc"
+eq "DR7 claude not on PATH: the reason" "chirat-prompt: claude not found on PATH" "$(cat "$tmp/dr.err")"
+eq "DR7 claude not on PATH: nothing called" "$before" "$(dcalls)"
+dr draft-review
+eq "DR7 no file is a usage error" 64 "$dr_rc"
+dr draft-review "$df" "$df"
+eq "DR7 two files is a usage error" 64 "$dr_rc"
+
+# DR8 a workspace that is not a git repository
+gws=$tmp/drng
+mkdir -p "$gws"/docs/{plans,status} "$gws/repos"
+git init -q -b main "$gws/repos/demo"
+dgit "$gws/repos/demo" commit -q --allow-empty -m init
+cp "$df" "$gws/docs/plans/dr.prompt-1.md"
+dr draft-review "$gws/docs/plans/dr.prompt-1.md"
+eq "DR8 not a git workspace: exit 0" 0 "$dr_rc"
+eq "DR8 not a git workspace: the line" "fresh${t}ready${t}docs/status/$today-dr.prompt-1.draft-review.md$t" "$(cat "$tmp/dr.out")"
+eq "DR8 not a git workspace: prompt_sha" "$(git hash-object --no-filters "$gws/docs/plans/dr.prompt-1.md")" "$(sed -n 's/^prompt_sha=//p' "$gws/.chirat/draft-reviews/dr.prompt-1")"
+
+# DR9 the state line
+dstate() { dr draft-review-state "$1"; printf '%s %s' "$dr_rc" "$(cat "$tmp/dr.out")"; }
+dprompt dr.prompt-3.md
+d3=$dws/docs/plans/dr.prompt-3.md
+eq "DR9 none" "0 none$t$t$t" "$(dstate "$d3")"
+dr draft-review "$d3"
+d3file=docs/status/$today-dr.prompt-3.draft-review.md
+eq "DR9 fresh" "0 fresh${t}ready${t}$d3file$t" "$(dstate "$d3")"
+printf 'an edit\n' >>"$d3"
+eq "DR9 an edited prompt is stale" "0 stale${t}ready${t}$d3file$t" "$(dstate "$d3")"
+dprompt dr.prompt-3.md
+eq "DR9 the same bytes again are fresh" "0 fresh${t}ready${t}$d3file$t" "$(dstate "$d3")"
+dgit "$dws/repos/demo" commit -q --allow-empty -m moved
+eq "DR9 a new commit on the branch: fresh, code moved" "0 fresh${t}ready${t}$d3file${t}code moved" "$(dstate "$d3")"
+printf 'an edit\n' >>"$d3"
+eq "DR9 stale and code moved" "0 stale${t}ready${t}$d3file${t}code moved" "$(dstate "$d3")"
+dprompt dr.prompt-3.md 'after: feat/gone'
+dgit "$dws/repos/demo" branch feat/gone main
+dgit "$dws/repos/demo" checkout -q feat/gone
+dgit "$dws/repos/demo" commit -q --allow-empty -m gone
+dgit "$dws/repos/demo" checkout -q main
+dr draft-review "$d3"
+eq "DR9 reviewed on the after: branch" "feat/gone fresh" "$(drec dr.prompt-3 rev) $(cut -f1 "$tmp/dr.out")"
+dgit "$dws/repos/demo" branch -q -D feat/gone
+eq "DR9 the branch deleted: code moved" "0 fresh${t}ready${t}$d3file${t}code moved" "$(dstate "$d3")"
+dr draft-review-state "$tmp/out.prompt-1.md"
+eq "DR9 state outside a workspace: refusal 1" "1 chirat-prompt: $tmp/out.prompt-1.md is not directly in a workspace's <plans_dir>" "$dr_rc $(cat "$tmp/dr.err")"
+dsnap() { find "$dws" -path "$dws/.git" -prune -o -print | LC_ALL=C sort; find "$dws/.chirat" -type f -exec cksum {} + | LC_ALL=C sort; }
+dbefore=$(dsnap)
+PATH=$dr_path "$rp" draft-review-state "$d3" >/dev/null 2>&1
+eq "DR9 state needs no claude" 0 $?
+eq "DR9 state writes nothing" "$dbefore" "$(dsnap)"
+
+# DR10 without lib/notify.sh: every other command as before, draft-review says what is missing
+cws=$tmp/drcopy
+mkdir -p "$cws"
+cp -R "$plugin" "$cws/plugin"
+mv "$cws/plugin/lib/notify.sh" "$cws/notify.sh.away"
+crp=$cws/plugin/bin/chirat-prompt
+eq "DR10 no lib: draft-review-state" "fresh${t}ready${t}$d3file${t}code moved" "$(PATH=$dr_path "$crp" draft-review-state "$d3" 2>&1)"
+eq "DR10 no lib: get" draft "$("$crp" get "$d3" status 2>&1)"
+"$crp" lint "$dws" >/dev/null 2>&1
+eq "DR10 no lib: lint" 0 $?
+eq "DR10 no lib: default-branch" main "$("$crp" default-branch "$dws" demo 2>&1)"
+before=$(dcalls)
+dr_rc=0
+PATH=$drbin:$dr_path "$crp" draft-review "$d3" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+eq "DR10 no lib: draft-review fails" 1 "$dr_rc"
+eq "DR10 no lib: says what is missing and where" "chirat-prompt: draft-review: missing $(cd "$cws" && pwd -P)/plugin/lib/notify.sh (looked for lib/notify.sh beside the bin/ that holds chirat-prompt)" "$(cat "$tmp/dr.err")"
+eq "DR10 no lib: claude not called" "$before" "$(dcalls)"
+
+# DR11 plugin/ alone in an empty directory, and through symlinks
+sws=$tmp/drsolo
+mkdir -p "$sws" "$tmp/drlinks/sub"
+cp -R "$plugin" "$sws/plugin"
+dprompt dr.prompt-4.md
+d4=$dws/docs/plans/dr.prompt-4.md
+dr_rc=0
+PATH=$drbin:$dr_path "$sws/plugin/bin/chirat-prompt" draft-review "$d4" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+eq "DR11 a copy of plugin/ alone: draft-review works" "0 fresh" "$dr_rc $(cut -f1 "$tmp/dr.out")"
+ln -s "$sws/plugin/bin/chirat-prompt" "$tmp/drlinks/chirat-prompt"
+dr_rc=0
+PATH=$drbin:$dr_path "$tmp/drlinks/chirat-prompt" draft-review "$d4" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+eq "DR11 through an absolute symlink from another directory" "0 fresh" "$dr_rc $(cut -f1 "$tmp/dr.out")"
+ln -s ../chirat-prompt "$tmp/drlinks/sub/chirat-prompt"
+dr_rc=0
+PATH=$tmp/drlinks/sub:$drbin:$dr_path chirat-prompt draft-review "$d4" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+eq "DR11 through a relative symlink to a symlink, found on PATH" "0 fresh" "$dr_rc $(cut -f1 "$tmp/dr.out")"
+eq "DR11 ... and its stderr is empty" "" "$(cat "$tmp/dr.err")"
+
+# DR12 CHIRAT_NOTIFY=0 sends nothing; notify=end still sends it
+rm -f "${FAKE_DR_OSA:?}"
+CHIRAT_NOTIFY=0 dr draft-review "$d4"
+eq "DR12 CHIRAT_NOTIFY=0: the review ran" 0 "$dr_rc"
+absent_f "DR12 CHIRAT_NOTIFY=0 sends nothing" "$FAKE_DR_OSA"
+printf 'notify=end\n' >"$dws/.chirat/config"
+dr draft-review "$d4"
+eq "DR12 notify=end sends it" 1 "$(grep -c 'with title "chirat: draft review"' "$FAKE_DR_OSA")"
+rm -f "${dws:?}/.chirat/config"
+
+# DR13 CHIRAT_NOTIFY_OPEN=1 opens the review file; the notifier's output goes to the draft review's .err
+cat >"$drbin/open" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >>"$FAKE_DR_OPEN"
+EOF
+chmod +x "$drbin/open"
+export FAKE_DR_OPEN=$tmp/dr.open
+CHIRAT_NOTIFY_OPEN=1 dr draft-review "$d4"
+eq "DR13 CHIRAT_NOTIFY_OPEN=1 opens the draft review" "$dws_p/docs/status/$today-dr.prompt-4.draft-review.md" "$(cat "$FAKE_DR_OPEN")"
+cat >"$tmp/drtn/terminal-notifier" <<'EOF'
+#!/usr/bin/env bash
+echo "tn complains" >&2
+exit 2
+EOF
+dr_rc=0
+PATH=$tmp/drtn:$drbin:$dr_path "$rp" draft-review "$d4" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
+drun=$(drec dr.prompt-4 run)
+eq "DR13 the notifier's stderr goes to the draft review's .err" "notify: terminal-notifier said:
+tn complains
+notify: terminal-notifier exit 2" "$(tail -n 3 "$dws/.chirat/draft-reviews/$drun.err")"
+absent_f "DR13 nothing under .chirat/runs/" "$dws/.chirat/runs"
+eq "DR13 a notifier failure does not change the exit" 0 "$dr_rc"
+
+# DR14 a second review on the same day replaces the file; the record is replaced whole
+eq "DR14 one review file per day" 1 "$(find "$dws/docs/status" -name "*-dr.prompt-4.draft-review.md" | wc -l | tr -d ' ')"
+eq "DR14 no temporary record left" "" "$(find "$dws/.chirat/draft-reviews" -name '.*' -type f)"
+eq "DR14 one record per prompt" 8 "$(wc -l <"$dws/.chirat/draft-reviews/dr.prompt-4" | tr -d ' ')"
+absent_f "DR14 nothing written to LATEST" "$dws/.chirat/LATEST"
+absent_f "DR14 nothing written to status.log" "$dws/.chirat/status.log"
+
+# DR15 the usage text ends with the last command of the header
+dlast=$(awk 'NR >= 4 && $0 == "#" { exit } NR >= 4 { l = $0 } END { print l }' "$rp" | sed 's/^# \{0,1\}//')
+eq "DR15 usage ends with the last command" "$dlast" "$("$rp" 2>&1 | tail -n 1)"
+case $dlast in *"chirat-prompt draft-review-state"*) ok "DR15 the last command is draft-review-state" ;; *) ko "DR15 the last command is draft-review-state" "$dlast" ;; esac
+eq "DR15 usage exits 64" 64 "$("$rp" >/dev/null 2>&1; echo $?)"
+
 # --- guard: push, publish, every commit in the chain -------------------------
 
 jhook() { # jhook <cwd> <command>; like hook, but JSON-escapes the command
