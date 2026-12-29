@@ -99,8 +99,8 @@
 #                 the older spelling of `start`, which also takes --once and
 #                 --dry-run and does not wait for the watcher's pid
 #   --version     print the version and exit
-#   install [dir] symlink chirat-watch, chirat-prompt and chirat-init into dir
-#                 (default ~/.local/bin); refuses to replace anything that is
+#   install [dir] symlink chirat, chirat-watch, chirat-prompt and chirat-init
+#                 into dir (default ~/.local/bin); refuses to replace anything that is
 #                 not a symlink, hints at PATH if dir is not on it, ends with
 #                 the next command to run
 #   status [ws…]  read-only report: watcher, tmux session, log, and per
@@ -475,12 +475,12 @@ real_path() {
   fi
 }
 
-install() { # install [dir]: symlink the three commands into dir
+install() { # install [dir]: symlink the four commands into dir
   local dir=${1:-$HOME/.local/bin} src name target lead="" init=chirat-init e p onpath=""
   dir=${dir/#\~/$HOME}
   [ "$dir" = / ] || dir=${dir%/}
   mkdir -p "$dir" || die "cannot create $dir"
-  for src in "$here/chirat-watch" "$chirat_prompt" "$chirat_init"; do
+  for src in "$here/chirat" "$here/chirat-watch" "$chirat_prompt" "$chirat_init"; do
     name=${src##*/}
     target=$dir/$name
     if [ -e "$target" ] && [ ! -L "$target" ]; then
@@ -516,6 +516,7 @@ if [ "${1:-}" = install ]; then
   [ $# -le 2 ] || usage
   [ -x "$chirat_prompt" ] || die "chirat-prompt not found next to this script: $chirat_prompt"
   [ -x "$chirat_init" ] || die "chirat-init not found next to this script: $chirat_init"
+  [ -x "$here/chirat" ] || die "chirat not found next to this script: $here/chirat"
   install "${2:-}"
   exit 0
 fi
@@ -2640,13 +2641,14 @@ cmd_doctor() {
   fi
 
   # 6: our own commands
-  for p in chirat-prompt chirat-watch chirat-init; do
+  for p in chirat-prompt chirat-watch chirat-init chirat; do
     want=$here/$p
     [ "$p" = chirat-prompt ] && want=$chirat_prompt
     if ! pr_path=$(command -v "$p" 2>/dev/null) || [ -z "$pr_path" ]; then
-      # Nothing the watcher does needs chirat-init, and an install made by
-      # 0.3.2 or earlier has no link for it.
-      if [ "$p" = chirat-init ]; then
+      # Nothing the watcher does needs chirat-init or chirat, and an install
+      # made by 0.3.2 or earlier has no link for chirat-init, one made by 0.5.x
+      # or earlier none for chirat.
+      if [ "$p" = chirat-init ] || [ "$p" = chirat ]; then
         warn "$p: not on PATH: run \`$here/chirat-watch install\`"
         continue
       fi

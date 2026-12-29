@@ -13,6 +13,24 @@ session), `/chirat:poll` (the planning-side check-in rule), plus a read-only
 prompt names ([workflow](workflow.md#models-and-reviews)) — and the
 [commit guard](safety.md).
 
+## One command
+
+`chirat` puts the three commands behind one name:
+
+| `chirat …` | runs |
+|---|---|
+| `chirat prompt <args…>` | `chirat-prompt <args…>` |
+| `chirat watcher <args…>` | `chirat-watch <args…>` |
+| `chirat init <args…>` | `chirat-init <args…>` |
+| `chirat status [ws…]` | `chirat-watch status [ws…]` |
+| `chirat doctor [--online] [ws]` | `chirat-watch doctor …` |
+| `chirat install [dir]` | `chirat-watch install [dir]` |
+| `chirat`, `chirat help`, `-h`, `--help` | its own usage, exit 0 |
+| `chirat --version` | `chirat <version>` |
+
+Every `chirat-watch …`, `chirat-prompt …` and `chirat-init …` in these docs
+can be typed the new way; the rest of this file keeps the old spellings.
+
 ## `chirat-init`
 
 `chirat-init <name> [dir] --git-name <git name> --git-email <git email> [options]`

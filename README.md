@@ -73,8 +73,11 @@ In your terminal:
 
 ```bash
 git clone https://github.com/azatdavliatshin/chirat ~/code/chirat-src
-~/code/chirat-src/bin/chirat-watch install   # chirat-watch, chirat-prompt, chirat-init → ~/.local/bin
+~/code/chirat-src/bin/chirat-watch install   # chirat, chirat-watch, chirat-prompt, chirat-init → ~/.local/bin
 ```
+
+`chirat` is one command in front of the other three — `chirat prompt …`,
+`chirat watcher …`, `chirat init …` ([commands](docs/commands.md#one-command)).
 
 `main` is the latest release; development happens on the `next` branch (see
 [Branches and releases](docs/development.md#branches-and-releases)).

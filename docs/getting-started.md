@@ -31,10 +31,10 @@ Project). Read [safety](safety.md) first: runs use your machine, your
 
 ```bash
 git clone https://github.com/azatdavliatshin/chirat ~/code/chirat-src
-~/code/chirat-src/bin/chirat-watch install   # chirat-watch, chirat-prompt, chirat-init → ~/.local/bin
+~/code/chirat-src/bin/chirat-watch install   # chirat, chirat-watch, chirat-prompt, chirat-init → ~/.local/bin
 ```
 
-`install` symlinks the three commands into `~/.local/bin` and hints if that
+`install` symlinks the four commands into `~/.local/bin` and hints if that
 directory is not on your `PATH`; add it to your shell profile if so, then
 open a new terminal. Check: `chirat-watch --version`. Until `PATH` is set,
 use `~/code/chirat-src/bin/chirat-watch` and

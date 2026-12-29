@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# chirat — one command in front of chirat-prompt, chirat-watch and chirat-init.
+#
+#   chirat prompt <args…>          = chirat-prompt <args…>
+#   chirat watcher <args…>         = chirat-watch <args…>
+#   chirat init <args…>            = chirat-init <args…>
+#   chirat status [ws…]            = chirat-watch status [ws…]
+#   chirat doctor [--online] [ws]  = chirat-watch doctor [--online] [ws]
+#   chirat install [dir]           = chirat-watch install [dir]
+#   chirat [help | -h | --help]    this usage
+#   chirat --version               chirat <version>
+#
+# The old names keep working: chirat-prompt, chirat-watch, chirat-init.
+#
+# Each form execs the real script by path — <bin>/chirat-watch,
+# <bin>/chirat-init, <bin>/../plugin/bin/chirat-prompt, where <bin> is the
+# directory of this script with its symlinks resolved — with the remaining
+# arguments exactly as given, so the exit status and signals are the target's.
+# An unknown first word prints the usage on stderr and exits 64; a target that
+# is missing exits 1.
+
+set -euo pipefail
+unset CDPATH # `cd` must resolve against the working directory only, and print nothing
+
+self=$0
+while [ -L "$self" ]; do # installed as a symlink: find the real script
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+here=$(cd "$(dirname "$self")" && pwd)
+root=$(dirname "$here")
+
+usage() {
+  sed -n '4,11p' "$self" | sed 's/^# \{0,1\}//'
+  echo "the old names keep working: chirat-prompt, chirat-watch, chirat-init"
+}
+
+run() { # run <script> <args…>: exec it, or say that it is missing
+  [ -x "$1" ] || { echo "chirat: missing $1" >&2; exit 1; }
+  exec "$@"
+}
+
+[ $# -gt 0 ] || { usage; exit 0; }
+case $1 in
+  help | -h | --help) usage ;;
+  --version)
+    echo "chirat $(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' \
+      "$root/plugin/.claude-plugin/plugin.json" 2>/dev/null | head -n 1)"
+    ;;
+  prompt) shift; run "$root/plugin/bin/chirat-prompt" "$@" ;;
+  watcher) shift; run "$here/chirat-watch" "$@" ;;
+  init) shift; run "$here/chirat-init" "$@" ;;
+  status | doctor | install) run "$here/chirat-watch" "$@" ;;
+  *)
+    echo "chirat: unknown command '$1'" >&2
+    usage >&2
+    exit 64
+    ;;
+esac

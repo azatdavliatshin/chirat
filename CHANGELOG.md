@@ -7,6 +7,12 @@ All notable changes are listed here, in the
 
 ### Added
 
+- `chirat`: one command in front of the other three — `chirat prompt`,
+  `chirat watcher`, `chirat init`, plus `chirat status`, `chirat doctor` and
+  `chirat install`. `chirat-prompt`, `chirat-watch` and `chirat-init` keep
+  working unchanged. `chirat-watch install` links it as a fourth command.
+- `chirat-watch doctor` checks `chirat` on `PATH` (a warning when it is
+  missing or another copy).
 - A `chirat: started` notification when a run starts (`<stem> started
   (<model>) on <branch>`), before the ones sent when the run and its review
   end; with `terminal-notifier` the later ones replace it.

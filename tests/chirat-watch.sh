@@ -783,6 +783,8 @@ eq "install exits 0" 0 $?
 eq "install links chirat-watch" "$watch" "$(readlink "$inst/chirat-watch")"
 eq "install links chirat-prompt" "$rp" "$(readlink "$inst/chirat-prompt")"
 eq "install links chirat-init" "$root/bin/chirat-init" "$(readlink "$inst/chirat-init")"
+eq "install links chirat" "$root/bin/chirat" "$(readlink "$inst/chirat")"
+eq "install prints one line per link, then the PATH hint and the closing line" 6 "$(wc -l <"$tmp/out" | tr -d ' ')"
 "$inst/chirat-init" --help >"$tmp/out2" 2>&1
 eq "installed chirat-init --help exits 0" 0 $?
 has "installed chirat-init --help prints the help" "$tmp/out2" "<name>   folder name of the workspace"
@@ -871,6 +873,12 @@ cp "$rp" "$tmp/noinit/plugin/bin/"
 eq "install without chirat-init exits 1" 1 $?
 has "install without chirat-init says why" "$tmp/stderr" "chirat-init not found next to this script: $tmp/noinit/bin/chirat-init"
 absent "install without chirat-init links nothing" "$tmp/noinit/inst"
+# a checkout without bin/chirat: refused the same way
+cp "$root/bin/chirat-init" "$tmp/noinit/bin/"
+"$tmp/noinit/bin/chirat-watch" install "$tmp/noinit/inst" >"$tmp/out" 2>"$tmp/stderr"
+eq "install without chirat exits 1" 1 $?
+has "install without chirat says why" "$tmp/stderr" "chirat not found next to this script: $tmp/noinit/bin/chirat"
+absent "install without chirat links nothing" "$tmp/noinit/inst"
 
 # --- status / recover / restart ------------------------------------------------
 
@@ -1578,6 +1586,7 @@ has "doctor: plugin" "$tmp/doc.out" "ok   plugin: chirat installed"
 has "doctor: workspace" "$tmp/doc.out" "ok   workspace $ws"
 has "doctor: chirat-prompt" "$tmp/doc.out" "ok   chirat-prompt: $tmp/inst/chirat-prompt"
 has "doctor: chirat-init" "$tmp/doc.out" "ok   chirat-init: $tmp/inst/chirat-init"
+has "doctor: chirat" "$tmp/doc.out" "ok   chirat: $tmp/inst/chirat"
 has "doctor: state dir" "$tmp/doc.out" "ok   state dir: "
 has "doctor: watcher line" "$tmp/doc.out" "ok   watcher: not running"
 has "doctor: osascript warn" "$tmp/doc.out" 'warn notifications via osascript'
@@ -1639,11 +1648,23 @@ doc
 eq "doctor: chirat-init off PATH exits 0" 0 $?
 has "doctor: chirat-init off PATH warns with the fix" "$tmp/doc.out" "warn chirat-init: not on PATH: run \`$watch install\`"
 mv "$tmp/chirat-init.link" "$tmp/inst/chirat-init"
+mv "$tmp/inst/chirat" "$tmp/chirat.link"
+doc
+eq "doctor: chirat off PATH exits 0" 0 $?
+has "doctor: chirat off PATH warns with the fix" "$tmp/doc.out" "warn chirat: not on PATH: run \`$watch install\`"
+if grep -q '^FAIL' "$tmp/doc.out"; then ko "doctor: chirat off PATH is no FAIL" "$(cat "$tmp/doc.out")"; else ok "doctor: chirat off PATH is no FAIL"; fi
+mv "$tmp/chirat.link" "$tmp/inst/chirat"
 mkdir -p "$tmp/elsewhere"
 printf '#!/bin/sh\n' >"$tmp/elsewhere/chirat-prompt"; chmod +x "$tmp/elsewhere/chirat-prompt"
 PATH=$tmp/elsewhere:$dpath "$watch" doctor >"$tmp/doc.out" 2>&1
 eq "doctor: other chirat-prompt only warns" 0 $?
 has "doctor: warn names both paths" "$tmp/doc.out" "warn chirat-prompt: resolves to $tmp/elsewhere/chirat-prompt, this checkout has $rp"
+rm "$tmp/elsewhere/chirat-prompt"
+printf '#!/bin/sh\n' >"$tmp/elsewhere/chirat"; chmod +x "$tmp/elsewhere/chirat"
+PATH=$tmp/elsewhere:$dpath "$watch" doctor >"$tmp/doc.out" 2>&1
+eq "doctor: other chirat only warns" 0 $?
+has "doctor: chirat warn names both paths" "$tmp/doc.out" "warn chirat: resolves to $tmp/elsewhere/chirat, this checkout has $root/bin/chirat"
+rm "$tmp/elsewhere/chirat"
 XDG_CONFIG_HOME=$tmp/nowhere doc
 eq "doctor: no config exits 1" 1 $?
 has "doctor: config FAIL" "$tmp/doc.out" "FAIL config: "
@@ -1653,6 +1674,96 @@ has "doctor --online line" "$tmp/doc.out" "ok   claude -p: answered"
 FAKE_LOGIN=1 doc --online
 eq "doctor --online login expired exits 1" 1 $?
 has "doctor --online first stderr line" "$tmp/doc.out" "FAIL claude -p: exit 1: Not logged in"
+
+# --- chirat: one command in front of the three ---------------------------------
+
+chirat=$root/bin/chirat
+cxf=$tmp/cx/docs/plans/cx.prompt-1.md
+mkdir -p "$tmp/cx/docs/plans"
+printf '%s\n' '---' 'model: sonnet' 'status: draft' 'repo: demo' 'branch: feat/cx' '---' '# cx' >"$cxf"
+cxrun() { # cxrun <out prefix> <command…>: stdout, stderr and exit status to $tmp/<prefix>.{out,err,rc}
+  local o=$tmp/$1 rc=0
+  shift
+  "$@" >"$o.out" 2>"$o.err" || rc=$?
+  echo "$rc" >"$o.rc"
+}
+cxsame() { # cxsame <name> <a> <b>: the same stdout, stderr and exit status
+  if [ "$(cat "$tmp/$2.out")" = "$(cat "$tmp/$3.out")" ] && [ "$(cat "$tmp/$2.err")" = "$(cat "$tmp/$3.err")" ] &&
+    [ "$(cat "$tmp/$2.rc")" = "$(cat "$tmp/$3.rc")" ]; then
+    ok "$1"
+  else
+    ko "$1" "$(head -n 5 "$tmp/$2.out" "$tmp/$2.err" "$tmp/$2.rc" "$tmp/$3.out" "$tmp/$3.err" "$tmp/$3.rc")"
+  fi
+}
+# each row of the table reaches the right script with the right arguments
+cxrun cxa "$rp" get "$cxf" status; cxrun cxb "$chirat" prompt get "$cxf" status
+cxsame "chirat prompt get = chirat-prompt get" cxa cxb
+eq "chirat prompt get: the value" draft "$(cat "$tmp/cxb.out")"
+cxrun cxa "$watch" --version; cxrun cxb "$chirat" watcher --version
+cxsame "chirat watcher --version = chirat-watch --version" cxa cxb
+cxrun cxa "$watch" status "$ws"; cxrun cxb "$chirat" status "$ws"
+cxsame "chirat status <ws> = chirat-watch status <ws>" cxa cxb
+PATH=$dpath cxrun cxa "$watch" doctor "$ws"; PATH=$dpath cxrun cxb "$chirat" doctor "$ws"
+cxsame "chirat doctor <ws> = chirat-watch doctor <ws>" cxa cxb
+cxrun cxa "$root/bin/chirat-init" --help; cxrun cxb "$chirat" init --help
+cxsame "chirat init --help = chirat-init --help" cxa cxb
+has "chirat init --help: chirat-init's help" "$tmp/cxb.out" "<name>   folder name of the workspace"
+cxrun cxa "$chirat" install "$tmp/cxinst"
+eq "chirat install exits 0" 0 "$(cat "$tmp/cxa.rc")"
+for n in chirat chirat-watch chirat-init; do
+  eq "chirat install links $n" "$root/bin/$n" "$(readlink "$tmp/cxinst/$n")"
+done
+eq "chirat install links chirat-prompt" "$rp" "$(readlink "$tmp/cxinst/chirat-prompt")"
+cxrun cxb "$watch" install "$tmp/cxinst"
+cxsame "chirat install <dir> = chirat-watch install <dir>" cxa cxb
+# arguments arrive intact
+"$chirat" prompt set "$cxf" note "a b"
+eq "chirat prompt set: a value with a space" "a b" "$("$rp" get "$cxf" note)"
+"$chirat" prompt set "$cxf" note ""
+eq "chirat prompt set: an empty value is set" 0 $?
+eq "chirat prompt set: an empty value, read back" "" "$("$chirat" prompt get "$cxf" note)"
+eq "chirat prompt set: an empty value, the line" "note: " "$(grep '^note:' "$cxf")"
+"$chirat" prompt set "$cxf" note --
+eq "chirat prompt set: a lone --" -- "$("$chirat" prompt get "$cxf" note)"
+cxrun cxa "$rp" set "$cxf" note; cxrun cxb "$chirat" prompt set "$cxf" note
+cxsame "chirat prompt: a missing argument stays missing" cxa cxb
+# the exit status is the target's
+cxrun cxa "$rp" get "$cxf" nosuchkey; cxrun cxb "$chirat" prompt get "$cxf" nosuchkey
+cxsame "chirat prompt get nosuchkey = chirat-prompt get nosuchkey" cxa cxb
+if [ "$(cat "$tmp/cxb.rc")" != 0 ]; then ok "chirat prompt get nosuchkey: non-zero"; else ko "chirat prompt get nosuchkey: non-zero"; fi
+cxrun cxa "$watch" --nosuchflag; cxrun cxb "$chirat" watcher --nosuchflag
+cxsame "chirat watcher --nosuchflag = chirat-watch --nosuchflag" cxa cxb
+eq "chirat watcher --nosuchflag: chirat-watch's usage exit" 64 "$(cat "$tmp/cxb.rc")"
+# its own usage and version
+cxrun cxa "$chirat"
+eq "chirat: exit 0" 0 "$(cat "$tmp/cxa.rc")"
+eq "chirat: nothing on stderr" "" "$(cat "$tmp/cxa.err")"
+eq "chirat: one line per form, then the old names" 9 "$(wc -l <"$tmp/cxa.out" | tr -d ' ')"
+eq "chirat: the last line" "the old names keep working: chirat-prompt, chirat-watch, chirat-init" "$(tail -n 1 "$tmp/cxa.out")"
+has "chirat: names chirat prompt" "$tmp/cxa.out" "chirat prompt <args…>"
+for a in help -h --help; do
+  cxrun cxb "$chirat" "$a"
+  cxsame "chirat $a = chirat" cxa cxb
+done
+cxrun cxb "$chirat" nope
+eq "chirat nope: exit 64" 64 "$(cat "$tmp/cxb.rc")"
+eq "chirat nope: nothing on stdout" "" "$(cat "$tmp/cxb.out")"
+eq "chirat nope: the reason, then the usage, on stderr" "chirat: unknown command 'nope'
+$(cat "$tmp/cxa.out")" "$(cat "$tmp/cxb.err")"
+cxrun cxb "$chirat" ""
+eq "chirat '': an unknown command" "64 chirat: unknown command ''" "$(cat "$tmp/cxb.rc") $(head -n 1 "$tmp/cxb.err")"
+cv=$("$watch" --version)
+eq "chirat --version" "chirat ${cv#chirat-watch }" "$("$chirat" --version)"
+# through the link install made, also found on PATH
+eq "chirat through its install link" "$cv" "$("$tmp/cxinst/chirat" watcher --version)"
+eq "chirat on PATH through its install link" draft "$(PATH=$tmp/cxinst:$PATH chirat prompt get "$cxf" status)"
+# a target that is missing
+mkdir -p "$tmp/cxsolo/bin"
+cp "$chirat" "$tmp/cxsolo/bin/"
+cxrun cxb "$tmp/cxsolo/bin/chirat" prompt get "$cxf" status
+eq "chirat: a missing target" "1 chirat: missing $tmp/cxsolo/plugin/bin/chirat-prompt" "$(cat "$tmp/cxb.rc") $(cat "$tmp/cxb.err")"
+cxrun cxb "$tmp/cxsolo/bin/chirat" status
+eq "chirat: a missing chirat-watch" "1 chirat: missing $tmp/cxsolo/bin/chirat-watch" "$(cat "$tmp/cxb.rc") $(cat "$tmp/cxb.err")"
 
 # --- doctor <ws> -----------------------------------------------------------
 
