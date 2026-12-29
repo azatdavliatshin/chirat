@@ -725,7 +725,7 @@ eq "A9 released lock (sticky bit): the prompt moves" "$xpd/l.prompt-13.md" "$("$
 chmod -t "$xws/.chirat/lock"
 rm -rf "$xws/.chirat/lock"
 
-# --- draft-review, draft-review-state (DR1–DR15) -----------------------------
+# --- draft-review, draft-review-state (DR1–DR16) -----------------------------
 # A fake claude (argv and $PWD to $FAKE_DR_ARGV, one line per call to
 # $FAKE_DR_CALLS) writes <status_dir>/<today>-<stem>.draft-review.md with the
 # verdict of the prompt body's `fake-draft:` line — `ready` (also without the
@@ -771,11 +771,25 @@ cat >"$tmp/drtn/terminal-notifier" <<'EOF'
 printf '%s\n' "$@" >>"$FAKE_DR_TN"
 EOF
 chmod +x "$drbin/claude" "$drbin/osascript" "$tmp/drtn/terminal-notifier"
-# PATH without this machine's claude and terminal-notifier
+# PATH without this machine's claude and terminal-notifier: a directory that
+# holds either is replaced, in its place, by a shadow directory of symlinks to
+# its other executables, so bash, git and the rest resolve to the same files
+# as in the rest of the suite (Homebrew keeps them all in one directory).
 dr_path=""
+_n=0
 IFS=: read -ra _pd <<<"$PATH"
 for _d in "${_pd[@]}"; do
-  [ -x "$_d/claude" ] || [ -x "$_d/terminal-notifier" ] || dr_path="${dr_path:+$dr_path:}$_d"
+  if [ -x "$_d/claude" ] || [ -x "$_d/terminal-notifier" ]; then
+    _n=$((_n + 1))
+    _s=$tmp/drshadow/$_n
+    mkdir -p "$_s"
+    for _f in "$_d"/*; do
+      case ${_f##*/} in claude | terminal-notifier) continue ;; esac
+      if [ -f "$_f" ] && [ -x "$_f" ]; then ln -s "$_f" "$_s/${_f##*/}"; fi
+    done
+    _d=$_s
+  fi
+  dr_path="${dr_path:+$dr_path:}$_d"
 done
 export FAKE_DR_ARGV=$tmp/dr.argv FAKE_DR_CALLS=$tmp/dr.calls FAKE_DR_OSA=$tmp/dr.osa FAKE_DR_TN=$tmp/dr.tn
 today=$(date +%Y-%m-%d)
@@ -821,7 +835,7 @@ PATH=$tmp/drtn:$drbin:$dr_path CHIRAT_NOTIFY_ACTIVATE='' "$rp" draft-review "$df
 eq "DR1 exit 0" 0 $?
 dfile=docs/status/$today-dr.prompt-1.draft-review.md
 eq "DR1 stdout: the state line and nothing else" "fresh${t}ready${t}$dfile$t" "$(cat "$tmp/dr.out")"
-eq "DR1 stderr is empty" "" "$(cat "$tmp/dr.err")"
+eq "DR1 stderr is the start line and nothing else" "chirat-prompt: draft review of docs/plans/dr.prompt-1.md started (opus, main @ ${dmain:0:7}) — takes a few minutes; log: .chirat/draft-reviews/$(drec dr.prompt-1 run).err" "$(cat "$tmp/dr.err")"
 eq "DR1 claude called once" 1 "$(dcalls)"
 eq "DR1 claude's arguments and working directory" "-p
 Review draft docs/plans/dr.prompt-1.md at $dmain
@@ -927,6 +941,7 @@ dprompt dr.prompt-1.md 'after: feat/base'
 dr draft-review "$df"
 eq "DR6 an unmerged after: branch is read" "feat/base $dbase" "$(drec dr.prompt-1 rev) $(drec dr.prompt-1 code_sha)"
 eq "DR6 ... and passed on" "Review draft docs/plans/dr.prompt-1.md at $dbase" "$(sed -n '/^-p$/{n;p;}' "$FAKE_DR_ARGV")"
+eq "DR6 ... and named in the start line" "chirat-prompt: draft review of docs/plans/dr.prompt-1.md started (opus, feat/base @ ${dbase:0:7}) — takes a few minutes; log: .chirat/draft-reviews/$(drec dr.prompt-1 run).err" "$(cat "$tmp/dr.err")"
 dgit "$dws/repos/demo" branch feat/merged main
 dprompt dr.prompt-1.md 'after: feat/merged'
 dr draft-review "$df"
@@ -1065,7 +1080,7 @@ ln -s ../chirat-prompt "$tmp/drlinks/sub/chirat-prompt"
 dr_rc=0
 PATH=$tmp/drlinks/sub:$drbin:$dr_path chirat-prompt draft-review "$d4" >"$tmp/dr.out" 2>"$tmp/dr.err" || dr_rc=$?
 eq "DR11 through a relative symlink to a symlink, found on PATH" "0 fresh" "$dr_rc $(cut -f1 "$tmp/dr.out")"
-eq "DR11 ... and its stderr is empty" "" "$(cat "$tmp/dr.err")"
+eq "DR11 ... and its stderr is the start line only" "1 chirat-prompt: draft review of docs/plans/dr.prompt-4.md started (" "$(wc -l <"$tmp/dr.err" | tr -d ' ') $(sed 's/(.*/(/' "$tmp/dr.err")"
 
 # DR12 CHIRAT_NOTIFY=0 sends nothing; notify=end still sends it
 rm -f "${FAKE_DR_OSA:?}"
@@ -1112,6 +1127,23 @@ dlast=$(awk 'NR >= 4 && $0 == "#" { exit } NR >= 4 { l = $0 } END { print l }' "
 eq "DR15 usage ends with the last command" "$dlast" "$("$rp" 2>&1 | tail -n 1)"
 case $dlast in *"chirat-prompt draft-review-state"*) ok "DR15 the last command is draft-review-state" ;; *) ko "DR15 the last command is draft-review-state" "$dlast" ;; esac
 eq "DR15 usage exits 64" 64 "$("$rp" >/dev/null 2>&1; echo $?)"
+
+# DR16 the DR PATH drops claude and terminal-notifier and nothing else
+dr_file() { # dr_file <path>: the file it names, symlinks followed
+  local p=$1 l
+  while [ -L "$p" ]; do
+    l=$(readlink "$p")
+    case $l in /*) p=$l ;; *) p=$(dirname "$p")/$l ;; esac
+  done
+  printf '%s/%s\n' "$(cd -P "$(dirname "$p")" && pwd -P)" "${p##*/}"
+}
+for _c in bash git; do
+  _out=$(command -v "$_c")
+  _in=$(PATH=$drbin:$dr_path; command -v "$_c")
+  eq "DR16 $_c resolves to the same file on the DR PATH" "$(dr_file "$_out")" "$(dr_file "$_in")"
+done
+eq "DR16 no claude on the DR PATH" "" "$(PATH=$dr_path; command -v claude)"
+eq "DR16 no terminal-notifier on the DR PATH" "" "$(PATH=$dr_path; command -v terminal-notifier)"
 
 # --- guard: push, publish, every commit in the chain -------------------------
 

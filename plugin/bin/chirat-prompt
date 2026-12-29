@@ -103,7 +103,12 @@
 #
 # (<mode> = $CHIRAT_PERMISSION_MODE, default auto) with stdout in
 # .chirat/draft-reviews/<stem>.<YYYYMMDD-HHMMSS>.json and stderr appended to
-# the matching .err. The agent writes <status_dir>/YYYY-MM-DD-<stem>.draft-review.md
+# the matching .err. Right before claude starts, one line goes to stderr:
+#
+#   chirat-prompt: draft review of <file rel> started (<m>, <rev> @ <short sha>)
+#                  — takes a few minutes; log: .chirat/draft-reviews/<run>.err
+#
+# (one line; <run> is <stem>.<YYYYMMDD-HHMMSS>). The agent writes <status_dir>/YYYY-MM-DD-<stem>.draft-review.md
 # (a second review on the same day replaces it); its last `Verdict:` line gives
 # `ready` or `needs-changes`; a non-zero exit, no such file modified since the
 # start, or no such line gives `failed` (the reason goes to the .err). The
@@ -773,6 +778,8 @@ cmd_draft_review() {
   dir=$ws/.chirat/draft-reviews
   mkdir -p "$dir"
   t0=$(date +%s)
+  printf 'chirat-prompt: draft review of %s started (%s, %s @ %s) — takes a few minutes; log: .chirat/draft-reviews/%s.err\n' \
+    "$rel" "$m" "$rev" "${sha:0:7}" "$run" >&2
   # The subshell changes into the workspace; claude's exit status must not end
   # this script (set -e) before the record is written.
   (

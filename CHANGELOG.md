@@ -19,7 +19,9 @@ All notable changes are listed here, in the
   `<status_dir>/YYYY-MM-DD-<stem>.draft-review.md` with a `ready` /
   `needs changes` verdict; the command keeps a record in
   `.chirat/draft-reviews/` and sends a `chirat: draft review` notification.
-  Started by hand only; the prompt file is never written to.
+  It says on stderr when the review starts (model, branch and commit read,
+  log file); stdout is the state line alone. Started by hand only; the
+  prompt file is never written to.
 - `chirat-prompt draft-review-state <file>`: `none`, `fresh`, `stale` or
   `failed`, with a `code moved` note. `chirat-watch status` shows it for
   every `draft` prompt on a `drafts:` line.

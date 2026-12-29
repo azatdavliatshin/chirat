@@ -140,6 +140,12 @@ since the review. Code that moved never makes a review `stale`: only an
 edited draft does. `chirat-watch status` shows the state of every `draft`
 prompt on its `drafts:` line.
 
+A draft review's files — the review, the record and its logs under
+`.chirat/draft-reviews/` — are committed with the run log of their prompt.
+For a draft that is never run they stay untracked: commit them by hand or
+delete them. The command itself commits nothing, since it may run beside a
+run that is committing to the same repository.
+
 ## Archive
 
 `chirat-prompt archive <ws>` moves closed prompts out of the queue, into
