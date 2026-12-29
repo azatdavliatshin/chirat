@@ -3582,6 +3582,7 @@ nsp() { # nsp <file> <branch> [body line…]: a pending sonnet prompt in $ns
   } >"$ns/docs/plans/$f"
 }
 nsst() { "$rp" get "$ns/docs/plans/$1" status; }
+ns_running() { [ "$(nsst "$1")" = running ]; } # the fake claude has claimed the prompt
 nsn() { grep '^display notification' "$FAKE_OSA" 2>/dev/null; }
 nstitles() { nsn | sed 's/.* with title "chirat: \([a-z]*\)".*/\1/' | tr '\n' ' ' | sed 's/ $//'; }
 nsmerge() { git -C "$ns/repos/demo" merge -q --no-edit "$1"; }
@@ -3625,6 +3626,9 @@ FAKE_MODE="sleep" "$watch" --once >"$tmp/out" 2>"$tmp/stderr" &
 wpid=$!
 until_true 100 test -s "$ns/.chirat/lock/claude.pid"
 until_true 50 grep -q 'chirat: started' "$FAKE_OSA"
+# claude.pid is written before the fake claude sets `running`: wait for the
+# claim, or the stop can find the prompt still `pending`.
+until_true 100 ns_running demo.prompt-4.md
 kill -TERM "$wpid"
 wait "$wpid"
 eq "N4: watcher exits 130" 130 $?
@@ -3675,7 +3679,7 @@ nsp demo.prompt-11.md feat/n11
 FAKE_MODE="sleep" "$watch" --once >/dev/null 2>&1 &
 wpid=$!
 until_true 100 test -s "$ns/.chirat/lock/claude.pid"
-sleep 0.3
+until_true 100 ns_running demo.prompt-11.md
 kill -TERM "$wpid"
 wait "$wpid"
 eq "N5: an interrupted run sends nothing" "" "$(nstitles)"
