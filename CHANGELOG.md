@@ -5,6 +5,8 @@ All notable changes are listed here, in the
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-29
+
 ### Added
 
 - `chirat`: one command in front of the other three — `chirat prompt`,
@@ -382,7 +384,8 @@ were internal.
   upgrade path from relay.
 - The default permission mode is `auto` instead of `acceptEdits`.
 
-[Unreleased]: https://github.com/azatdavliatshin/chirat/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/azatdavliatshin/chirat/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.6.0
 [0.5.0]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.5.0
 [0.4.0]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.4.0
 [0.3.3]: https://github.com/azatdavliatshin/chirat/releases/tag/v0.3.3
